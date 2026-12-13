@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.pablosanjose.BibDeskLinux</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>BibDesk Linux</name>
+  <summary>View and edit BibDesk libraries on Linux</summary>
+  <description>
+    <p>A small bibliography manager for a BibDesk library (.bib) shared with a Mac. It browses and
+    searches entries, edits fields and keywords, generates cite keys and files PDFs the way BibDesk
+    does, and manages BibDesk's static groups, while every change keeps the file exactly as BibDesk
+    writes it.</p>
+  </description>
+  <launchable type="desktop-id">io.github.pablosanjose.BibDeskLinux.desktop</launchable>
+  <url type="homepage">https://github.com/pablosanjose/BibDeskLinux</url>
+  <developer id="io.github.pablosanjose">
+    <name>Pablo San-Jose</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-13"/>
+  </releases>
+</component>

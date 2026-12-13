@@ -1,0 +1,30 @@
+# flatpak-builder manifest (needs org.gnome.Sdk//49). For a build with only the
+# runtime, see build.sh, which this mirrors.
+id: io.github.pablosanjose.BibDeskLinux
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+command: bibdesklinux
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The library's real path is needed: PDFs are linked relative to it, and it is
+  # written by renaming a new file over it (the file portal gives neither).
+  - --filesystem=home
+  # Syncthing's local API, to wait until the library is up to date.
+  - --share=network
+modules:
+  - name: bibdesklinux
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 flatpak/bibdesklinux.sh /app/bin/bibdesklinux
+      - mkdir -p /app/share/bibdesklinux && cp -r bibdesklinux /app/share/bibdesklinux/
+      - python3 -m compileall -q /app/share/bibdesklinux
+      - install -Dm644 data/io.github.pablosanjose.BibDeskLinux.desktop -t /app/share/applications
+      - install -Dm644 data/io.github.pablosanjose.BibDeskLinux.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 data/io.github.pablosanjose.BibDeskLinux.svg -t /app/share/icons/hicolor/scalable/apps
+    sources:
+      - type: dir
+        path: ..

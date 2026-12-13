@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=BibDesk Linux
+GenericName=Bibliography Manager
+Comment=View and edit BibDesk libraries, keeping them BibDesk's
+Exec=bibdesklinux %F
+Icon=io.github.pablosanjose.BibDeskLinux
+Terminal=false
+Type=Application
+Categories=Office;Publishing;
+Keywords=BibTeX;bibliography;references;BibDesk;LaTeX;
+MimeType=text/x-bibtex;
+StartupNotify=true

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="cover" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c64600"/>
+      <stop offset="1" stop-color="#a33a00"/>
+    </linearGradient>
+    <linearGradient id="pages" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#deddda"/>
+      <stop offset="1" stop-color="#f6f5f4"/>
+    </linearGradient>
+  </defs>
+  <rect x="22" y="14" width="84" height="104" rx="8" fill="#63452c"/>
+  <rect x="26" y="18" width="80" height="96" rx="6" fill="url(#pages)"/>
+  <rect x="20" y="10" width="80" height="100" rx="8" fill="url(#cover)"/>
+  <rect x="20" y="10" width="12" height="100" rx="6" fill="#7f2d00" opacity="0.55"/>
+  <rect x="44" y="30" width="44" height="6" rx="3" fill="#ffffff" opacity="0.9"/>
+  <rect x="44" y="42" width="34" height="6" rx="3" fill="#ffffff" opacity="0.7"/>
+  <rect x="44" y="54" width="40" height="6" rx="3" fill="#ffffff" opacity="0.7"/>
+  <g transform="translate(64 66)">
+    <path d="M0 6 L22 6 L34 22 L22 38 L0 38 Z" fill="#f8e45c" stroke="#e5a50a" stroke-width="2"/>
+    <circle cx="22" cy="22" r="4" fill="#e5a50a"/>
+  </g>
+  <text x="46" y="98" font-family="sans-serif" font-weight="bold" font-size="20" fill="#ffffff">@</text>
+</svg>
