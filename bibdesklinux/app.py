@@ -20,6 +20,7 @@ CSS = """
 .key-label { font-family: monospace; }
 .chip { padding: 2px 10px; border-radius: 999px; background: alpha(@accent_bg_color, 0.15); }
 .keyword-chip { font-size: 0.9em; padding: 1px 9px; }
+button.kw-suggestion { min-height: 0; padding: 2px 10px; border-radius: 999px; font-weight: normal; }
 .chip button { min-height: 0; min-width: 0; padding: 0; margin-left: 4px; }
 .missing { color: @error_color; }
 .sidebar-heading { font-weight: bold; font-size: 0.85em; opacity: 0.6; }

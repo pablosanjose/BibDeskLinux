@@ -18,7 +18,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from bibdesklinux import bibfile  # noqa: E402
 from bibdesklinux.app import Application  # noqa: E402
@@ -521,6 +521,30 @@ def steps(app, win):
     ed.cancel()
     yield 200
 
+    # a long abstract: its full size (within the limit) at once, not when a key is typed elsewhere
+    win.select_keys(["Dickel:18"])
+    yield 300
+    win.activate_action("win.edit", None)
+    yield 400
+    ed = win.details.editor
+    from bibdesklinux.editing import MAX_TEXT_HEIGHT
+    frame = ed.fields["abstract"].frame
+    h0 = frame.get_height()
+    ed.kw_entry.grab_focus()
+    ed.kw_entry.set_text("q")
+    yield 300
+    check("abstract at its size at once", h0 >= MAX_TEXT_HEIGHT and frame.get_height() == h0)
+    kids = []
+    c = ed.get_first_child()
+    while c is not None:
+        kids.append(c)
+        c = c.get_next_sibling()
+    check("keywords above the fields", kids.index(ed.kw_entry.get_ancestor(Adw.PreferencesGroup))
+          < kids.index(ed.group))
+    ed.kw_entry.set_text("")
+    ed.cancel()
+    yield 200
+
     # the columns' order and widths are remembered
     win.columns.insert_column(0, win._cols["Year"])
     win._cols["Title"].set_fixed_width(420)
@@ -540,7 +564,6 @@ def steps(app, win):
     yield 500
     shot(win, "prefs")
     dlg = win.get_visible_dialog()
-    from gi.repository import Adw
     pages = [w for w in walk(dlg) if isinstance(w, Adw.PreferencesPage) and w.get_title()]  # (not the search's)
     check("preferences in tabs", [p.get_title() for p in pages] == ["General", "Cite Key", "AutoFile", "Appearance"])
     dlg.set_visible_page(pages[-1])

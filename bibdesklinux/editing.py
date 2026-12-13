@@ -72,6 +72,10 @@ def commit(win, build: Callable[[], object]) -> bool:
 
 # ---------------------------------------------------------------- the editor
 
+# px: a multi-line field (abstract, note) is as tall as its text within these, and scrolls beyond
+MIN_TEXT_HEIGHT, MAX_TEXT_HEIGHT = 110, 250
+
+
 class _Text:
     """A field's widget: an Adw.EntryRow or a multi-line TextView."""
 
@@ -83,8 +87,21 @@ class _Text:
             self.view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=8, bottom_margin=8,
                                      left_margin=10, right_margin=10, accepts_tab=False)
             self.view.get_buffer().set_text(text)
-            frame = Gtk.Frame(child=self.view)
-            frame.set_size_request(-1, 110)
+            # as tall as the text, up to a limit, then it scrolls (as BibDesk's long fields).
+            # The height comes from the scroll range: GTK's own measure of a text view is
+            # taken before the view has its width and kept until some other part of the
+            # pane changes, and then the field grew under the user.
+            sw = Gtk.ScrolledWindow(child=self.view, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                    min_content_height=MIN_TEXT_HEIGHT)
+            frame = self.frame = Gtk.Frame(child=sw)
+
+            def fit(adj):
+                h = int(min(max(adj.get_upper(), MIN_TEXT_HEIGHT), MAX_TEXT_HEIGHT))
+                if h != sw.get_min_content_height():
+                    sw.set_min_content_height(h)
+            sw.get_vadjustment().connect("changed", fit)
+            # the range is an estimate until the view is laid out again at its width
+            self.view.connect("map", lambda v: GLib.timeout_add(20, lambda: v.queue_resize() and False))
             self.widget = frame
             self.focus = self.view
         else:
@@ -150,6 +167,20 @@ class Editor(Gtk.Box):
         top.add(self.key_row)
         self.append(top)
 
+        # keywords
+        kwg = Adw.PreferencesGroup(title="Keywords")
+        self.chips = Adw.WrapBox(child_spacing=6, line_spacing=6)
+        kwg.add(self.chips)
+        self.kw_entry = Gtk.Entry(placeholder_text="Add keywords (Enter; commas separate)", margin_top=8)
+        self.kw_entry.connect("activate", self._on_kw_add)
+        self.kw_entry.connect("changed", self._on_kw_changed)
+        kwg.add(self.kw_entry)
+        self.kw_suggest = Adw.WrapBox(child_spacing=6, line_spacing=6, margin_top=6)
+        kwg.add(self.kw_suggest)
+        self.append(kwg)
+        self._all_kw = sorted(self.lib.all_keywords().items(), key=lambda kv: -kv[1])
+        self._fill_chips()
+
         # fields
         self.group = Adw.PreferencesGroup(title="Fields")
         self.append(self.group)
@@ -166,20 +197,6 @@ class Editor(Gtk.Box):
         self.group.add(self.add_row)
         self.append(self.long_box)
         self.type_row.connect("notify::selected", lambda *_: self._add_type_fields())
-
-        # keywords
-        kwg = Adw.PreferencesGroup(title="Keywords")
-        self.chips = Adw.WrapBox(child_spacing=6, line_spacing=6)
-        kwg.add(self.chips)
-        self.kw_entry = Gtk.Entry(placeholder_text="Add keywords (Enter; commas separate)", margin_top=8)
-        self.kw_entry.connect("activate", self._on_kw_add)
-        self.kw_entry.connect("changed", self._on_kw_changed)
-        kwg.add(self.kw_entry)
-        self.kw_suggest = Adw.WrapBox(child_spacing=6, line_spacing=6, margin_top=6)
-        kwg.add(self.kw_suggest)
-        self.append(kwg)
-        self._all_kw = sorted(self.lib.all_keywords().items(), key=lambda kv: -kv[1])
-        self._fill_chips()
 
         # static groups
         self.group_checks: Dict[str, Gtk.CheckButton] = {}
@@ -320,8 +337,7 @@ class Editor(Gtk.Box):
         hits = [k for k, _ in self._all_kw if k.lower() not in have and (fold(k).lower().startswith(t)
                                                                          or (len(t) > 2 and t in fold(k).lower()))]
         for k in hits[:12]:
-            b = Gtk.Button(label=k, focus_on_click=False)
-            b.add_css_class("pill")
+            b = Gtk.Button(label=k, focus_on_click=False, css_classes=["kw-suggestion"])
             b.connect("clicked", lambda b, k=k: self._kw_pick(k))
             self.kw_suggest.append(b)
 
