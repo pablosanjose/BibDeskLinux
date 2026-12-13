@@ -31,16 +31,17 @@ def reference(e: Entry) -> str:
 
 
 def citation(e: Entry) -> str:
-    """The entry as the pane shows it, as plain text: "A. Author, B. Author, Title,
-    Phys. Rev. B 112, 22343 (2021)"."""
+    """The entry's reference as plain text, without the title:
+    "P. San-Jose, E. Prada. Phys. Rev. Lett. 201, 2334 (2014)."."""
     import unicodedata
     vol, pages = e.value("volume"), e.value("pages").replace("--", "–")
     ref = " ".join(p for p in (e.container, vol) if p)
     ref = ", ".join(p for p in (ref, pages) if p)
     if e.year:
-        ref = f"{ref} ({e.year})" if ref else e.year
-    parts = [", ".join(p.display() for p in e.people), e.title, ref]
-    return unicodedata.normalize("NFC", ", ".join(p for p in parts if p))
+        ref = f"{ref} ({e.year})" if ref else f"({e.year})"
+    parts = [", ".join(p.initials() for p in e.people), ref]
+    text = " ".join(p if p.endswith(".") else p + "." for p in parts if p)
+    return unicodedata.normalize("NFC", text)
 
 
 class Details(Gtk.Box):

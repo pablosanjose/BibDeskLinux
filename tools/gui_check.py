@@ -291,8 +291,7 @@ def steps(app, win):
     read_clip()
     yield 300
     cit = citation(win.lib.entry("Olund:PRL26"))
-    check("reference copied", got == [cit] and cit == "Kári Ölund, J. Smith, A new paper on Möbius strips, "
-                                                       "Physical Review Letters (2026)")
+    check("reference copied", got == [cit] and cit == "K. Ölund, J. Smith. Physical Review Letters (2026).")
 
     # a double click on a row's file icon opens its files (here: recorded, not launched),
     # and not the editor; a single click opens nothing
