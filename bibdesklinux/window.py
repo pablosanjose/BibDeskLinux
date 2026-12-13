@@ -12,20 +12,15 @@ from .tex import fold
 LIBRARY, STATIC, SMART, KEYWORD = "library", "static", "smart", "keyword"
 
 
-class Row(GObject.Object):
-    """An entry in the list models."""
-    __gtype_name__ = "BDLRow"
-
-    def __init__(self, entry: Entry):
-        super().__init__()
-        self.entry = entry
-
-
 class GroupRow(Gtk.ListBoxRow):
     def __init__(self, kind: str, name: str, label: str, icon: str):
         super().__init__()
         self.kind, self.name = kind, name
-        box = Gtk.Box(spacing=8, margin_start=6, margin_end=6, margin_top=4, margin_bottom=4)
+        compact = kind != LIBRARY  # the groups of a section: smaller rows
+        m = 1 if compact else 4
+        box = Gtk.Box(spacing=8 if not compact else 6, margin_start=6, margin_end=6, margin_top=m, margin_bottom=m)
+        if compact:
+            self.add_css_class("group-item")
         box.append(Gtk.Image.new_from_icon_name(icon))
         self.label = Gtk.Label(label=label, xalign=0, hexpand=True, ellipsize=3)
         box.append(self.label)
@@ -35,12 +30,28 @@ class GroupRow(Gtk.ListBoxRow):
         self.set_child(box)
 
 
-def _heading(text: str) -> Gtk.ListBoxRow:
-    row = Gtk.ListBoxRow(selectable=False, activatable=False)
-    lab = Gtk.Label(label=text, xalign=0, margin_start=8)
-    lab.add_css_class("sidebar-heading")
-    row.set_child(lab)
-    return row
+class SectionRow(Gtk.ListBoxRow):
+    """A section heading of the sidebar; activating it folds or unfolds the section."""
+
+    def __init__(self, section: str, text: str, n: int, folded: bool):
+        super().__init__(selectable=False, activatable=True)
+        self.section = section
+        self.add_css_class("sidebar-section")
+        box = Gtk.Box(spacing=4, margin_start=4, margin_end=6)
+        self.arrow = Gtk.Image()
+        self.arrow.add_css_class("dim-label")
+        box.append(self.arrow)
+        box.append(Gtk.Label(label=text, xalign=0, hexpand=True, css_classes=["sidebar-heading"]))
+        self.count = Gtk.Label(label=str(n), xalign=1, css_classes=["count"])
+        box.append(self.count)
+        self.set_child(box)
+        self.set_folded(folded)
+
+    def set_folded(self, folded: bool):
+        self.folded = folded
+        self.arrow.set_from_icon_name("pan-end-symbolic" if folded else "pan-down-symbolic")
+        self.count.set_visible(folded)
+        self.set_tooltip_text("Show the groups" if folded else "Hide the groups")
 
 
 def _natural(s: str):
@@ -48,16 +59,39 @@ def _natural(s: str):
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", fold(s).lower())]
 
 
+FILES = "Files"  # the column of linked-file icons
 COLUMNS = [
-    # title, getter, sort key, expand, width
-    ("Cite Key", lambda e: e.key, lambda e: e.key.lower(), False, 170),
+    # title, getter, sort key, expand, width, shown by default
+    ("Cite Key", lambda e: e.key, lambda e: e.key.lower(), False, 170, True),
+    (FILES, None, None, False, 28, True),
+    ("Type", lambda e: e.type, lambda e: e.type, False, 90, False),
     ("Authors", lambda e: e.authors_short(2), lambda e: fold(e.people[0].last if e.people else "").lower(),
-     False, 170),
-    ("Year", lambda e: e.year, lambda e: e.year, False, 50),
-    ("Title", lambda e: e.title, lambda e: fold(e.title).lower(), True, 300),
-    ("Journal", lambda e: e.container, lambda e: fold(e.container).lower(), False, 140),
-    ("Added", lambda e: e.date_added[:10], lambda e: e.date_added, False, 90),
+     False, 170, True),
+    ("First Author", lambda e: e.people[0].initials() if e.people else "",
+     lambda e: fold(e.people[0].full_last if e.people else "").lower(), False, 130, False),
+    ("Second Author", lambda e: e.people[1].initials() if len(e.people) > 1 else "",
+     lambda e: fold(e.people[1].full_last if len(e.people) > 1 else "").lower(), False, 130, False),
+    ("Last Author", lambda e: e.people[-1].initials() if len(e.people) > 1 else "",
+     lambda e: fold(e.people[-1].full_last if len(e.people) > 1 else "").lower(), False, 130, False),
+    ("Year", lambda e: e.year, lambda e: e.year, False, 50, True),
+    ("Title", lambda e: e.title, lambda e: fold(e.title).lower(), True, 300, True),
+    ("Journal", lambda e: e.container, lambda e: fold(e.container).lower(), False, 140, True),
+    ("Volume", lambda e: e.value("volume"), lambda e: e.value("volume"), False, 60, False),
+    ("Pages", lambda e: e.value("pages"), lambda e: e.value("pages"), False, 80, False),
+    ("Keywords", lambda e: ", ".join(e.keywords), lambda e: fold(", ".join(e.keywords)).lower(), False, 140, False),
+    ("Added", lambda e: e.date_added[:10], lambda e: e.date_added, False, 90, True),
+    ("Modified", lambda e: e.date_modified[:10], lambda e: e.date_modified, False, 90, False),
 ]
+NATURAL = {"Cite Key", "Year", "Volume", "Pages"}  # sorted with numbers as numbers
+
+
+class Row(GObject.Object):
+    """An entry in the list models."""
+    __gtype_name__ = "BDLRow"
+
+    def __init__(self, entry: Entry):
+        super().__init__()
+        self.entry = entry
 
 
 class Window(Adw.ApplicationWindow):
@@ -118,6 +152,7 @@ class Window(Adw.ApplicationWindow):
         sec = Gio.Menu()
         sec.append("New Entry", "win.new-entry")
         sec.append("New Entry from BibTeX…", "win.paste-bibtex")
+        sec.append("New Entries from Clipboard", "win.add-from-clipboard")
         sec.append("New Static Group…", "win.new-group")
         sec.append("Undo Last Change", "win.undo")
         menu.append_section(None, sec)
@@ -140,6 +175,7 @@ class Window(Adw.ApplicationWindow):
         self.groups = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.groups.add_css_class("navigation-sidebar")
         self.groups.connect("row-selected", self.on_group_selected)
+        self.groups.connect("row-activated", self.on_group_activated)
         sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=self.groups)
         self.split.set_sidebar(sw)
 
@@ -150,14 +186,27 @@ class Window(Adw.ApplicationWindow):
         self.columns = Gtk.ColumnView(show_column_separators=False, show_row_separators=False,
                                       reorderable=True)
         self.columns.add_css_class("data-table")
-        self.sorted = Gtk.SortListModel(model=self.filtered, sorter=self.columns.get_sorter())
+        # The store holds the rows in the order shown: sorting is done here, in Python, from
+        # each column's places worked out once (GTK's sorters call Python per comparison).
+        self.sorted = self.filtered
+        self._quiet = False
         self.selection = Gtk.MultiSelection(model=self.sorted)
         self.selection.connect("selection-changed", lambda *_: self.on_selection())
         self.columns.set_model(self.selection)
         self.columns.connect("activate", lambda cv, pos: self.on_activate(pos))
         self._cols = {}
-        for title, get, key, expand, width in COLUMNS:
-            self._cols[title] = self._add_column(title, get, key, expand, width)
+        self._rank_cache: dict = {}
+        self._live_cells, self._striping, self._stripe_after_paint = set(), False, False
+        self.filtered.connect("items-changed", self._restripe)
+        self.columns.connect("realize", lambda w: w.get_frame_clock().connect("after-paint", self._on_after_paint))
+        self.column_menu = Gio.Menu()
+        shown = self.settings["columns"]
+        for title, get, key, expand, width, default in COLUMNS:
+            col = self._add_pdf_column() if title == FILES else self._add_column(title, get, key, expand, width)
+            col.set_visible(bool(shown.get(title, default)))
+            col.set_header_menu(self.column_menu)  # right-click on a header: the columns to show
+            self._cols[title] = col
+        self.columns.get_sorter().connect("changed", lambda *_: self._apply_sort())
         self.columns.sort_by_column(self._cols["Added"], Gtk.SortType.DESCENDING)
         lsw = Gtk.ScrolledWindow(child=self.columns, vexpand=True, hexpand=True)
 
@@ -172,6 +221,14 @@ class Window(Adw.ApplicationWindow):
         self.count.add_css_class("count")
         bottom = Gtk.Box()
         bottom.append(self.count)
+        bottom.append(Gtk.Box(hexpand=True))
+        # which file is open (the header shows the search, not the title)
+        self.file_label = Gtk.Label(ellipsize=1, max_width_chars=60)
+        self.file_button = Gtk.Button(child=self.file_label, action_name="win.show-library",
+                                      margin_end=6, valign=Gtk.Align.CENTER)
+        self.file_button.add_css_class("flat")
+        self.file_button.add_css_class("count")
+        bottom.append(self.file_button)
         tv.add_bottom_bar(bottom)
 
         self._actions()
@@ -196,6 +253,7 @@ class Window(Adw.ApplicationWindow):
             "preferences": (self.on_preferences, "<Ctrl>comma"),
             "toggle-sidebar": (lambda *_: self.split.set_show_sidebar(not self.split.get_show_sidebar()), "F9"),
             "undo": (self.on_undo, None),
+            "open-linked": (self.open_linked, "<Ctrl><Shift>o"),
         }
         for name, (cb, accel) in acts.items():
             a = Gio.SimpleAction.new(name, None)
@@ -203,6 +261,7 @@ class Window(Adw.ApplicationWindow):
             self.add_action(a)
             if accel:
                 self.app.set_accels_for_action(f"win.{name}", [accel])
+        self._column_actions()
         a = Gio.SimpleAction.new("open-recent", GLib.VariantType.new("s"))
         a.connect("activate", lambda act, p: self.open_library(p.get_string()))
         self.add_action(a)
@@ -273,15 +332,25 @@ class Window(Adw.ApplicationWindow):
         except LibraryError as e:
             self.error("The library could not be opened", str(e))
             return
+        old = self.lib.path if self.lib else None
         self.lib = lib
         self.settings.add_recent(lib.path)
+        if not getattr(self.app, "session_started", False):  # this run's session: what is open now
+            self.app.session_started = True
+            self.settings["session"] = []
+        session = [p for p in self.settings["session"] if p != old and p != lib.path]
+        self.settings["session"] = session + [lib.path]
         self.settings.save()
         self.update_recent()
         self.set_title(f"{lib.name} — BibDesk Linux")
+        folder = lib.dir.replace(os.path.expanduser("~"), "~", 1)
+        self.file_label.set_text(f"{lib.name}  —  {folder}")
+        self.file_button.set_tooltip_text(f"{lib.path}\nClick to show it in Files")
         self.stack.set_visible_child_name("library")
         self.fill_groups()
         self.fill_entries()
         self.update_banner()
+        self._warm_up()
         if self._watch:
             GLib.source_remove(self._watch)
         self._watch = GLib.timeout_add_seconds(2, self._check_disk)
@@ -289,9 +358,34 @@ class Window(Adw.ApplicationWindow):
         if dup:
             self.toast(f"{len(dup)} cite keys are used twice: {', '.join(dup[:3])}…")
 
+    def _warm_up(self):
+        """After the window is shown, in idle moments: each entry's search text and the
+        places for the columns shown, so the first search and sorts are quick."""
+        self._warm_gen = gen = getattr(self, "_warm_gen", 0) + 1
+        lib = self.lib
+        work = iter([lambda e=e: e.search_text() for e in lib.entries] +
+                    [lambda i=i: self._ranks(i) for i, c in enumerate(COLUMNS) if self._cols[c[0]].get_visible()])
+
+        def step():
+            if self._warm_gen != gen or self.lib is not lib:
+                return False  # another library, or a reload: its own warm-up
+            for _ in range(200):
+                f = next(work, None)
+                if f is None:
+                    return False
+                f()
+            return True
+        GLib.idle_add(step, priority=GLib.PRIORITY_LOW)
+
     def _check_disk(self):
-        if self.lib and self.lib.changed_on_disk():
-            self.reload()
+        """Every 2 s: reload when the file changed (Syncthing replaces it by a rename).
+        Never lets an error end the watch."""
+        try:
+            if self.lib and self.lib.changed_on_disk():
+                self.reload()
+        except Exception:
+            import traceback
+            traceback.print_exc()
         return True
 
     def reload(self, force: bool = False):
@@ -317,6 +411,7 @@ class Window(Adw.ApplicationWindow):
         self.fill_groups(keep=True)
         self.fill_entries(select_keys)
         self.update_banner()
+        self._warm_up()
 
     def update_banner(self):
         why = None
@@ -348,30 +443,36 @@ class Window(Adw.ApplicationWindow):
         lib_row.count.set_text(str(len(lib.entries)))
         lb.append(lib_row)
         rows.append(lib_row)
-        lb.append(_heading("STATIC GROUPS"))
+        folded = set(self.settings["folded_sections"])
+
+        def section(kind: str, text: str, n: int):
+            lb.append(SectionRow(kind, text, n, kind in folded))
+
+        def add(r: GroupRow):
+            r.set_visible(r.kind not in folded)
+            lb.append(r)
+            rows.append(r)
+        section(STATIC, "STATIC GROUPS", len(lib.static))
         for g in lib.static:
             r = GroupRow(STATIC, g.name, g.name, "folder-symbolic")
             r.count.set_text(str(len(lib.in_static(g))))
             self._group_drop_target(r)
-            lb.append(r)
-            rows.append(r)
+            add(r)
         if lib.smart:
-            lb.append(_heading("SMART GROUPS"))
+            section(SMART, "SMART GROUPS", len(lib.smart))
             for g in lib.smart:
                 r = GroupRow(SMART, g.name, g.name, "folder-saved-search-symbolic")
                 r.count.set_text(str(len(lib.in_smart(g))))
                 r.set_tooltip_text(("All of: " if g.conjunction == 0 else "Any of: ") +
                                    "; ".join(c.describe() for c in g.conditions))
-                lb.append(r)
-                rows.append(r)
+                add(r)
         kws = lib.all_keywords()
         if kws:
-            lb.append(_heading("KEYWORDS"))
+            section(KEYWORD, "KEYWORDS", len(kws))
             for k, n in sorted(kws.items(), key=lambda kv: fold(kv[0]).lower()):
                 r = GroupRow(KEYWORD, k, k, "tag-outline-symbolic")
                 r.count.set_text(str(n))
-                lb.append(r)
-                rows.append(r)
+                add(r)
         sel = next((r for r in rows if (r.kind, r.name) == cur), None) if keep else None
         self._selecting_group = True
         lb.select_row(sel or lib_row)
@@ -382,6 +483,23 @@ class Window(Adw.ApplicationWindow):
     def _group_drop_target(self, row: GroupRow):
         from .editing import group_drop_target
         group_drop_target(self, row)
+
+    def on_group_activated(self, lb, row):
+        if isinstance(row, SectionRow):
+            self.fold_section(row.section, not row.folded)
+
+    def fold_section(self, section: str, folded: bool):
+        """Fold or unfold a sidebar section (the selected group stays selected, if hidden)."""
+        i = 0
+        while (r := self.groups.get_row_at_index(i)) is not None:
+            if isinstance(r, SectionRow) and r.section == section:
+                r.set_folded(folded)
+            elif isinstance(r, GroupRow) and r.kind == section:
+                r.set_visible(not folded)
+            i += 1
+        rest = [s for s in self.settings["folded_sections"] if s != section]
+        self.settings["folded_sections"] = rest + [section] if folded else rest
+        self.settings.save()
 
     def on_group_selected(self, lb, row):
         if row is None or getattr(self, "_selecting_group", False):
@@ -419,25 +537,107 @@ class Window(Adw.ApplicationWindow):
         def bind(f, li):
             e = li.get_item().entry
             text = get(e)
-            if title == "Title" and e.files:
-                text = text  # (a PDF column shows files)
             li.get_child().set_text(text)
-            li.get_child().set_tooltip_text(text if title in ("Title", "Authors", "Journal") else None)
+            li.get_child().set_tooltip_text(text if title in ("Title", "Authors", "Journal", "Keywords") else None)
         fac.connect("setup", setup)
         fac.connect("bind", bind)
+        self._stripes(fac)
         col = Gtk.ColumnViewColumn(title=title, factory=fac, expand=expand, resizable=True)
         col.set_fixed_width(width)
 
-        def cmp(a, b, *_):
-            x, y = key(a.entry), key(b.entry)
-            if title in ("Cite Key", "Year"):
-                x, y = _natural(x), _natural(y)
-            return (x > y) - (x < y)
-        col.set_sorter(Gtk.CustomSorter.new(cmp))
+        col.set_sorter(self._rank_sorter(title))
         self.columns.append_column(col)
-        if title == "Cite Key":  # the PDF column after the key
-            self._add_pdf_column()
         return col
+
+    @staticmethod
+    def _rank_sorter(title: str) -> Gtk.Sorter:
+        # never asked to compare (see _apply_sort): it makes the header clickable
+        return Gtk.CustomSorter.new(None)
+
+    def _ordered(self, rows: list) -> list:
+        """rows in the order of the sorted column (stable: ties keep their order)."""
+        sorter = self.columns.get_sorter()
+        col = sorter.get_primary_sort_column()
+        if col is None or self.lib is None:
+            return rows
+        title = next(t for t, c in self._cols.items() if c == col)
+        ranks = self._ranks(next(i for i, c in enumerate(COLUMNS) if c[0] == title))
+        return sorted(rows, key=lambda r: ranks.get(r.entry.n, 0),
+                      reverse=sorter.get_primary_sort_order() == Gtk.SortType.DESCENDING)
+
+    def _apply_sort(self):
+        if self.lib is None or not self.store.get_n_items():
+            return
+        keys = self.selected_keys()
+        rows = [self.store.get_item(i) for i in range(self.store.get_n_items())]
+        self._quiet = True  # same selection: the side pane is left as it is
+        try:
+            self.store.splice(0, len(rows), self._ordered(rows))
+            self.select_keys(keys, scroll=bool(keys))
+        finally:
+            self._quiet = False
+
+    def _ranks(self, i: int) -> dict:
+        """Entry number -> its place when sorted by column i (equal keys, equal places);
+        worked out once per column and library state."""
+        got = self._rank_cache.get(i)
+        if got is None:
+            title, key = COLUMNS[i][0], COLUMNS[i][2]
+            if title == FILES:
+                def k(e):
+                    return len(e.files)
+            elif title in NATURAL:
+                def k(e):
+                    return _natural(key(e))
+            else:
+                k = key
+            keyed = sorted(((k(e), e.n) for e in self.lib.entries), key=lambda t: t[0])
+            got, rank, last = {}, 0, object()
+            for kv, n in keyed:
+                if kv != last:
+                    rank, last = rank + 1, kv
+                got[n] = rank
+            self._rank_cache[i] = got
+        return got
+
+    def _stripes(self, fac: Gtk.SignalListItemFactory):
+        """Alternate rows get the class "odd" (a faint stripe, as in BibDesk), from the
+        item's position: GTK reuses row widgets, so CSS :nth-child would move the stripes."""
+        fac.connect("setup", lambda f, li: (self._live_cells.add(li),
+                                            li.connect("notify::position", lambda *_: self._restripe())))
+        fac.connect("teardown", lambda f, li: self._live_cells.discard(li))
+        fac.connect("bind", lambda f, li: self._restripe())
+
+    def _restripe(self, *_):
+        # Not inside bind: GTK may not have put the row widget in the list yet, and a
+        # Python wrapper of it then would free it. Done once before the next frame, and
+        # once after it (the list view moves rows during layout without notifying).
+        self._stripe_after_paint = True
+        if not self._striping:
+            self._striping = True
+            GLib.idle_add(self._mark_stripes, priority=GLib.PRIORITY_HIGH_IDLE)
+
+    def _on_after_paint(self, *_):
+        if self._stripe_after_paint:
+            self._stripe_after_paint = False
+            self._mark_stripes()
+
+    def _mark_stripes(self):
+        self._striping = False
+        for li in list(self._live_cells):
+            pos = li.get_position()
+            child = li.get_child()
+            if child is None or li.get_item() is None or pos == Gtk.INVALID_LIST_POSITION:
+                continue
+            cell = child.get_parent()
+            row = cell.get_parent() if cell is not None else None
+            if row is None:
+                continue
+            if pos % 2:
+                row.add_css_class("odd")
+            else:
+                row.remove_css_class("odd")
+        return False
 
     def _add_pdf_column(self):
         fac = Gtk.SignalListItemFactory()
@@ -457,17 +657,36 @@ class Window(Adw.ApplicationWindow):
                 img.set_from_icon_name("dialog-warning-symbolic")
                 img.set_tooltip_text("Linked file missing on this computer")
         fac.connect("bind", bind)
+        self._stripes(fac)
         col = Gtk.ColumnViewColumn(title="", factory=fac, resizable=False)
         col.set_fixed_width(28)
 
-        def cmp(a, b, *_):
-            x, y = len(a.entry.files), len(b.entry.files)
-            return (x > y) - (x < y)
-        col.set_sorter(Gtk.CustomSorter.new(cmp))
+        col.set_sorter(self._rank_sorter(FILES))
         self.columns.append_column(col)
+        return col
+
+    def _column_actions(self):
+        """One checkbox per column in the headers' context menu (as BibDesk's)."""
+        for title, *_ in COLUMNS:
+            col = self._cols[title]
+            name = "column-" + title.lower().replace(" ", "-")
+            a = Gio.SimpleAction.new_stateful(name, None, GLib.Variant.new_boolean(col.get_visible()))
+            a.connect("change-state", self.on_column_toggled, title)
+            self.add_action(a)
+            self.column_menu.append("Linked Files" if title == FILES else title, f"win.{name}")
+
+    def on_column_toggled(self, action, value, title):
+        show = value.get_boolean()
+        if not show and sum(c.get_visible() for c in self._cols.values()) <= 1:
+            return  # keep one column
+        action.set_state(value)
+        self._cols[title].set_visible(show)
+        self.settings["columns"] = {t: c.get_visible() for t, c in self._cols.items()}
+        self.settings.save()
 
     def fill_entries(self, select_keys: Optional[List[str]] = None):
-        rows = [Row(e) for e in self.lib.entries]
+        self._rank_cache = {}  # a new library state: places worked out again when asked
+        rows = self._ordered([Row(e) for e in self.lib.entries])
         self.store.splice(0, self.store.get_n_items(), rows)
         self.filter.changed(Gtk.FilterChange.DIFFERENT)
         self.update_count()
@@ -502,10 +721,24 @@ class Window(Adw.ApplicationWindow):
         return [e.key for e in self.selected()]
 
     def on_selection(self):
-        self.details.show(self.selected())
+        if not self._quiet:
+            self.details.show(self.selected())
 
     def on_activate(self, pos: int):
+        """Double-click or Enter: edit the entry in the side pane, as BibDesk does."""
         e = self.sorted.get_item(pos).entry
+        if self.details.dirty():
+            if getattr(self.details.editor.entry, "key", None) != e.key:
+                self.toast("Save or cancel the entry being edited first")
+            return
+        self.select_keys([e.key], scroll=False)
+        self.details.edit(e)
+
+    def open_linked(self):
+        """Open the selected entry's first linked file (or, without one, its first web link)."""
+        e = self.details.current()
+        if e is None:
+            return
         paths = [p for p in e.file_paths() if os.path.exists(p)]
         if paths:
             self.open_path(paths[0])
@@ -561,6 +794,9 @@ class Window(Adw.ApplicationWindow):
             return True
         self.settings["window"] = {"width": self.get_width(), "height": self.get_height(),
                                    "maximized": self.is_maximized(), "paned": self.paned.get_position()}
+        others = [w for w in self.app.get_windows() if w is not self and getattr(w, "lib", None)]
+        if self.lib and others:  # the last window's library stays: closing it quits the app
+            self.settings["session"] = [p for p in self.settings["session"] if p != self.lib.path]
         self.settings.save()
         if self._watch:
             GLib.source_remove(self._watch)

@@ -71,35 +71,34 @@ def _line(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 
 
+_BRACES = re.compile(r"[{}]")
+_BRACES_QUOTE = re.compile(r'[{}"]')
+
+
 def _braced(text: str, i: int) -> int:
     """text[i] is "{": the index just past its matching "}"."""
     depth = 0
-    n = len(text)
-    while i < n:
-        c = text[i]
-        if c == "{":
+    for m in _BRACES.finditer(text, i):  # jumps from brace to brace (the parse's hot loop)
+        if m.group() == "{":
             depth += 1
-        elif c == "}":
+        else:
             depth -= 1
             if depth == 0:
-                return i + 1
-        i += 1
+                return m.end()
     raise BibFileError("unbalanced braces")
 
 
 def _quoted(text: str, i: int) -> int:
     """text[i] is '"': the index just past the closing quote (outside braces)."""
     depth = 0
-    i += 1
-    while i < len(text):
-        c = text[i]
+    for m in _BRACES_QUOTE.finditer(text, i + 1):
+        c = m.group()
         if c == "{":
             depth += 1
         elif c == "}":
             depth -= 1
-        elif c == '"' and depth == 0:
-            return i + 1
-        i += 1
+        elif depth == 0:
+            return m.end()
     raise BibFileError("unterminated quoted value")
 
 

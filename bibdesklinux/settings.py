@@ -24,7 +24,12 @@ DEFAULTS: Dict[str, Any] = {
     "check_syncthing": True,
     "default_type": "article",
     "recent": [],
+    "launch": "session",          # at launch: "file" (open launch_file) or "session" (reopen the last ones)
+    "launch_file": "",
+    "session": [],                # libraries open in windows (the last window's kept when it closes)
     "window": {},
+    "folded_sections": [],        # sidebar sections folded: "static", "smart", "keyword"
+    "columns": {},                # entry list: {column title: shown}
 }
 
 
@@ -64,3 +69,12 @@ class Settings(dict):
     def add_recent(self, path: str) -> None:
         rec = [p for p in self["recent"] if p != path]
         self["recent"] = [path] + rec[:9]
+
+
+def launch_paths(s) -> list:
+    """Preferences › Application Launch: the chosen library, or the libraries of the last
+    session (else the last one opened). Files no longer there are skipped."""
+    if s.get("launch") == "file" and os.path.isfile(s.get("launch_file") or ""):
+        return [s["launch_file"]]
+    paths = [p for p in s.get("session") or [] if os.path.isfile(p)]
+    return paths or [p for p in s.get("recent") or [] if os.path.isfile(p)][:1]

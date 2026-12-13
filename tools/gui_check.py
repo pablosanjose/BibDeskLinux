@@ -18,7 +18,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import GLib, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from bibdesklinux import bibfile  # noqa: E402
 from bibdesklinux.app import Application  # noqa: E402
@@ -41,6 +41,14 @@ def check(name, cond):
     print(("ok   " if cond else "FAIL ") + name, flush=True)
 
 
+def walk(w):
+    yield w
+    c = w.get_first_child()
+    while c is not None:
+        yield from walk(c)
+        c = c.get_next_sibling()
+
+
 def steps(app, win):
     before = LIB.read_text("utf-8")
     items0 = bibfile.parse(before)
@@ -58,9 +66,72 @@ def steps(app, win):
         return True
 
     yield 300
+    check("open file shown", win.file_label.get_text().startswith("biblio.bib"))
+
+    # a change synced from the Mac, written as Syncthing does (a new file renamed over the
+    # library): the app reloads by itself
+    text = LIB.read_text("utf-8")
+    assert "@book{Kopnin:01," in text
+    tmp = LIB.with_name(".syncthing.biblio.bib.tmp")
+    tmp.write_text(text.replace("@book{Kopnin:01,", "@book{Kopnin:01b,", 1), "utf-8")
+    os.replace(tmp, LIB)
+    yield 3000
+    check("reloaded after a synced change", win.lib.entry("Kopnin:01b") is not None
+          and win.lib.entry("Kopnin:01") is None)
+    before = LIB.read_text("utf-8")
+    items0 = bibfile.parse(before)
+
+    # sidebar sections fold, and stay folded in the settings
+    def shown_rows(kind):
+        out, i = [], 0
+        while (r := win.groups.get_row_at_index(i)) is not None:
+            if getattr(r, "kind", None) == kind and r.get_visible():
+                out.append(r)
+            i += 1
+        return out
+    n_static = len(shown_rows("static"))
+    win.fold_section("static", True)
+    check("static section folds", n_static > 0 and not shown_rows("static")
+          and app.settings["folded_sections"] == ["static"])
+    win.refresh()
+    check("folded after refresh", not shown_rows("static"))
+    win.fold_section("static", False)
+    check("static section unfolds", len(shown_rows("static")) == n_static)
+
+    # sorting by a column (done in Python from each column's places): order and selection kept
+    win.select_keys(["Paya:PRB24"])
+    yield 100
+    from bibdesklinux.tex import fold
+    win.columns.sort_by_column(win._cols["Title"], Gtk.SortType.ASCENDING)
+    yield 200
+    titles = [fold(win.sorted.get_item(i).entry.title).lower() for i in range(win.sorted.get_n_items())]
+    check("sorted by title", titles == sorted(titles) and win.selected_keys() == ["Paya:PRB24"])
+    win.columns.sort_by_column(win._cols["Added"], Gtk.SortType.DESCENDING)
+    yield 200
+    added = [win.sorted.get_item(i).entry.date_added for i in range(win.sorted.get_n_items())]
+    check("sorted by date added, newest first", added == sorted(added, reverse=True))
+
+    # columns are shown and hidden from the headers' menu
+    year = win._cols["Year"]
+    check("header menu", year.get_header_menu() is win.column_menu and win.column_menu.get_n_items() == 15)
+    win.lookup_action("column-year").change_state(GLib.Variant.new_boolean(False))
+    win.lookup_action("column-type").change_state(GLib.Variant.new_boolean(True))
+    check("column toggled", not year.get_visible() and win._cols["Type"].get_visible()
+          and app.settings["columns"]["Year"] is False)
+    win.lookup_action("column-year").change_state(GLib.Variant.new_boolean(True))
+    win.lookup_action("column-type").change_state(GLib.Variant.new_boolean(False))
+
     win.select_keys(["Paya:PRB24"])
     yield 300
-    win.activate_action("win.edit", None)
+    check("side pane shows no editor", win.details.editor is None)
+    labels = [w for w in walk(win.details) if isinstance(w, Gtk.Label)]
+    check("side pane shows the reference", any(lab.get_label() == "Phys. Rev. B, <b>109</b>, 115428 (2024)"
+                                               for lab in labels))
+    rows = [w for w in walk(win.columns) if type(w).__name__ == "GtkColumnViewRowWidget"]
+    odd = [r for r in rows if r.has_css_class("odd")]
+    check("alternate rows striped", rows and 0 < len(odd) < len(rows))
+    pos = next(i for i in range(win.sorted.get_n_items()) if win.sorted.get_item(i).entry.key == "Paya:PRB24")
+    win.columns.emit("activate", pos)  # a double-click on the entry
     yield 400
     ed = win.details.editor
     check("editor opens", ed is not None and ed.entry.key == "Paya:PRB24")
@@ -108,6 +179,19 @@ def steps(app, win):
     check("new entry in TeX", new is not None and new.raw("author") == '{{\\"O}lund, K{\\\'a}ri and Smith, J.}')
     check("new entry first in file", [i for i in bibfile.parse(LIB.read_text("utf-8")) if i.kind == "entry"][0].key == "Olund:PRL26")
 
+    # Ctrl+Shift+L: the BibTeX in the clipboard, added as a new entry
+    def accel(action):
+        return [Gtk.accelerator_parse(a)[1:] for a in app.get_accels_for_action(action)]
+    check("shortcuts", accel("win.add-from-clipboard") == [Gtk.accelerator_parse("<Ctrl><Shift>l")[1:]]
+          and accel("win.autofile") == [Gtk.accelerator_parse("<Ctrl><Shift>k")[1:]])
+    win.get_display().get_clipboard().set("@article{x, author = {Zed, Alice}, title = {A pasted paper},\n"
+                                          "journal = {Phys. Rev. B}, volume = {99}, year = {1999}}")
+    yield 100
+    win.activate_action("win.add-from-clipboard", None)
+    yield 1000
+    check("entry added from the clipboard", win.lib.entry("Zed:PRB99") is not None
+          and win.selected_keys() == ["Zed:PRB99"])
+
     # add to a group, from the action (as the context menu does)
     g = win.lib.static[1].name
     win.select_keys(["Olund:PRL26"])
@@ -127,8 +211,21 @@ def steps(app, win):
     check("PDF filed with BibDesk's name", filed.exists() and not src.exists())
     check("bdsk-file relative path", e.files and e.files[0].relative_path == "Bibdesk/Olund PRL 2026.pdf")
     win.select_keys(["Olund:PRL26"])
-    yield 300
+    yield 600
     shot(win, "filed")
+    from bibdesklinux.pdfpreview import Preview
+
+    def find(w, cls):
+        if isinstance(w, cls):
+            return w
+        c = w.get_first_child()
+        while c is not None:
+            if (got := find(c, cls)) is not None:
+                return got
+            c = c.get_next_sibling()
+    pv = find(win.details, Preview)
+    # download.pdf is not a real PDF: the preview says so instead of failing
+    check("preview of the attached PDF", pv is not None and pv.path == str(filed))
 
     # change the year, then AutoFile renames the file
     ch = win.lib.change()
@@ -160,15 +257,26 @@ def steps(app, win):
     check("Linux edit written", win.lib.entry("Miao:26").text("title") == "Edited title on Linux")
 
     # preferences
+    check("session remembered", app.settings["session"] == [str(LIB)])
     win.activate_action("win.preferences", None)
     yield 500
     shot(win, "prefs")
+    dlg = win.get_visible_dialog()
+    dlg.file_check.set_active(True)
+    yield 100
+    from bibdesklinux.settings import Settings, launch_paths
+    saved = Settings()  # as the next launch reads it
+    check("launch with the chosen library", saved["launch"] == "file" and saved["launch_file"] == str(LIB)
+          and launch_paths(saved) == [str(LIB)])
     yield 100
     app.quit()
 
 
 def main():
     app = Application()
+    # its own instance: never a window of the app already running (and no private
+    # D-Bus session either: its document portal unmounts the desktop's on exit)
+    app.set_flags(app.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
 
     def go(*a):
         win = app.get_active_window()

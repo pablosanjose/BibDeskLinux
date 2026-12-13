@@ -11,7 +11,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import APP_ID, __version__  # noqa: E402
-from .settings import Settings  # noqa: E402
+from .settings import Settings, launch_paths  # noqa: E402
 
 CSS = """
 .entry-title { font-size: 1.25em; font-weight: bold; }
@@ -19,10 +19,22 @@ CSS = """
 .chip { padding: 2px 10px; border-radius: 999px; background: alpha(@accent_bg_color, 0.15); }
 .chip button { min-height: 0; min-width: 0; padding: 0; margin-left: 4px; }
 .missing { color: @error_color; }
-.sidebar-heading { font-weight: bold; font-size: 0.85em; opacity: 0.6; margin-top: 12px; }
+.sidebar-heading { font-weight: bold; font-size: 0.85em; opacity: 0.6; }
+.navigation-sidebar > row.sidebar-section { min-height: 24px; margin-top: 8px; padding-top: 0; padding-bottom: 0; }
+.navigation-sidebar > row.group-item { min-height: 24px; padding-top: 0; padding-bottom: 0; margin-bottom: 0; }
+.navigation-sidebar > row.group-item label { font-size: 0.92em; }
+.navigation-sidebar > row.group-item image { -gtk-icon-size: 14px; }
+.pdf-page { box-shadow: 0 1px 4px alpha(black, 0.35); background: white; }
+.pdf-preview .pdf-nav { opacity: 0; transition: opacity 150ms ease-out; }
+.pdf-preview:hover .pdf-nav { opacity: 1; }
+.pdf-preview .pdf-nav:disabled { opacity: 0; }
+.pdf-counter { padding: 2px 10px; border-radius: 999px; font-size: 0.85em; font-feature-settings: "tnum"; }
 .count { opacity: 0.55; font-size: 0.9em; font-feature-settings: "tnum"; }
 .field-name { font-family: monospace; opacity: 0.75; }
 row.dropping { background: alpha(@accent_bg_color, 0.3); }
+columnview.data-table > listview > row.odd:not(:selected) { background-image: image(alpha(@window_fg_color, 0.035)); }
+.details-scroll:drop(active) { box-shadow: inset 0 0 0 2px @accent_color; }
+.entry-authors { font-size: 0.95em; }
 """
 
 
@@ -39,6 +51,8 @@ class Application(Adw.Application):
         v = options.lookup_value("screenshot", GLib.VariantType.new("ay"))
         if v is not None:
             self.screenshot = bytes(v.get_bytestring()).decode()
+            # a test run: its own instance, not a window of the app already running
+            self.set_flags(self.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
         return -1
 
     def do_startup(self):
@@ -57,8 +71,8 @@ class Application(Adw.Application):
                 self.set_accels_for_action(f"app.{name}", [accel])
 
     def do_activate(self):
-        recent = [p for p in self.settings["recent"] if os.path.isfile(p)]
-        self.new_window(recent[0] if recent else None)
+        for p in launch_paths(self.settings) or [None]:
+            self.new_window(p)
 
     def do_open(self, files, n, hint):
         for f in files:

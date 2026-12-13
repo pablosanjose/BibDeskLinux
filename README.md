@@ -5,7 +5,10 @@ on Linux, for a library shared with a Mac (through Syncthing, Dropbox…). It is
 clone. It does the everyday things, the way BibDesk does them, and it never changes the file in a
 way BibDesk wouldn't:
 
-- browse and search the library, by BibDesk's static and smart groups and by keyword;
+- browse and search the library, by BibDesk's static and smart groups and by keyword (each
+  sidebar section folds); choose the list's columns by right-clicking a column header;
+- a side pane as BibDesk's: title, authors and reference, then the entry's PDFs, previewed a page
+  at a time, and its web links; the record itself opens there, ready to edit, with a double click;
 - edit entries: type, cite key, any field, keywords (as chips, with completion), static groups;
 - new entries, typed in or pasted as BibTeX; delete entries;
 - generate cite keys with BibDesk's format (`%a1:%c{Journal}0%y%u0` …);
@@ -69,6 +72,9 @@ any recent GNOME): `python3 -m bibdesklinux [library.bib]`.
 2. **Try it on a copy first** (`cp biblio.bib /tmp/test.bib`), then open the copy in BibDesk on
    the Mac and check the entries you changed.
 
+At launch the app reopens the libraries of the last session, or always one chosen library:
+Preferences › Application Launch.
+
 ## Keyboard
 
 | | |
@@ -76,12 +82,15 @@ any recent GNOME): `python3 -m bibdesklinux [library.bib]`.
 | Ctrl+F | search |
 | Ctrl+N | new entry |
 | Ctrl+Shift+V | new entries from pasted BibTeX |
+| Ctrl+Shift+L | new entries from the BibTeX in the clipboard, at once |
 | Ctrl+E | edit the selected entry; in the editor Ctrl+S saves, Escape cancels |
 | Ctrl+K | generate cite keys for the selected entries |
 | Ctrl+Shift+C / Ctrl+Alt+C | copy cite keys / BibTeX |
-| Ctrl+Shift+A | attach a file |
+| Ctrl+Shift+A | attach a file (or drop it on the side pane) |
+| Ctrl+Shift+K | AutoFile the linked files not filed yet |
 | Ctrl+Delete | delete the selected entries |
-| Enter / double click | open the entry's PDF (or its URL) |
+| Enter / double click | edit the entry in the side pane |
+| Ctrl+Shift+O | open the entry's linked file (or its web link); double click on the preview also opens it |
 | F9 | show or hide the groups |
 
 ## Not done (yet)
@@ -90,6 +99,10 @@ Smart groups are shown but not edited; no import by DOI or arXiv id; no file boo
 (BibDesk makes them); libraries must be UTF-8 (BibDesk's default).
 
 ## Development
+
+The PDF preview uses Poppler (`gir1.2-poppler`, installed on most GNOME desktops) or, failing that,
+pypdfium2. The Flatpak bundles pypdfium2 (a wheel with PDFium built in), because the GNOME runtime
+has no Poppler.
 
 - `python3 -m unittest discover -s tests`: the core (parser, writer, formats, groups, undo).
 - `python3 tools/gui_check.py DIR`: drives the real app on `DIR/biblio.bib` (a copy) and checks

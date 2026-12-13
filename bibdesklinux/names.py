@@ -86,6 +86,14 @@ class Name:
         """"von Last" in Unicode, for lists."""
         return display(self.full_last)
 
+    def initials(self) -> str:
+        """"F. M. von Last" in Unicode, as BibDesk's author columns ("Y.-A. Chen")."""
+        ini = []
+        for w in display(self.first).split():
+            parts = [p for p in w.split("-") if p]
+            ini.append("-".join(p if p.endswith(".") and len(p) <= 3 else p[0] + "." for p in parts))
+        return " ".join(ini + [display(self.full_last)]).strip()
+
 
 def parse_name(name: str) -> Name:
     parts = [p.strip() for p in split_commas(name)]

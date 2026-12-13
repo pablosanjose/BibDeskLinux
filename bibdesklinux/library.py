@@ -13,6 +13,7 @@ import re
 import shutil
 import time
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -82,6 +83,9 @@ class Entry:
         self.lib, self.n, self.item = lib, n, item
         self._search: Optional[str] = None
         self._people: Optional[List[Name]] = None
+        # values worked out once: an Entry is a view of one snapshot, never changed
+        # (a change or reload makes new Entry objects)
+        self._memo: Dict[str, object] = {}
 
     # identity
     @property
@@ -118,14 +122,19 @@ class Entry:
 
     def value(self, name: str) -> str:
         """The value as shown: macros expanded, Unicode, no braces or commands."""
-        r = self.raw(name)
-        if r is None:
-            return ""
-        return display(self.lib.expand(r))
+        k = "v:" + name.lower()
+        got = self._memo.get(k)
+        if got is None:
+            r = self.raw(name)
+            got = self._memo[k] = "" if r is None else display(self.lib.expand(r))
+        return got
 
     def plain_fields(self) -> Dict[str, str]:
         """Lowercase name -> value without outer braces (macros expanded), for formats and groups."""
-        return {f.name.lower(): self.lib.expand(f.raw) for f in self.fields}
+        got = self._memo.get("plain")
+        if got is None:
+            got = self._memo["plain"] = {f.name.lower(): self.lib.expand(f.raw) for f in self.fields}
+        return dict(got)
 
     @property
     def people(self) -> List[Name]:
@@ -161,19 +170,31 @@ class Entry:
 
     @property
     def keywords(self) -> List[str]:
-        return split_keywords(untex(self.lib.expand(self.raw("keywords") or "")))
+        got = self._memo.get("keywords")
+        if got is None:
+            got = self._memo["keywords"] = split_keywords(untex(self.lib.expand(self.raw("keywords") or "")))
+        return list(got)
 
     @property
     def files(self) -> List[links.LinkedFile]:
-        return links.files(self.fields)
+        got = self._memo.get("files")
+        if got is None:
+            got = self._memo["files"] = links.files(self.fields)
+        return list(got)
 
     def file_paths(self) -> List[str]:
-        d = self.lib.dir
-        return [p for p in (f.path(d) for f in self.files) if p]
+        got = self._memo.get("paths")
+        if got is None:
+            d = self.lib.dir
+            got = self._memo["paths"] = [p for p in (f.path(d) for f in self.files) if p]
+        return list(got)
 
     @property
     def urls(self) -> List[str]:
-        return links.urls(self.fields)
+        got = self._memo.get("urls")
+        if got is None:
+            got = self._memo["urls"] = links.urls(self.fields)
+        return list(got)
 
     @property
     def date_added(self) -> str:
@@ -198,7 +219,50 @@ class Entry:
         return self._search
 
     def group_item(self) -> groups.Item:
-        return groups.Item(self.key, self.type, self.plain_fields(), self.file_paths(), self.urls)
+        got = self._memo.get("group")
+        if got is None:
+            got = self._memo["group"] = _GroupItem(self)
+        return got
+
+
+class _LazyFields(Mapping):
+    """An entry's plain values (as plain_fields), each worked out when a condition asks."""
+
+    def __init__(self, e: "Entry"):
+        self._e, self._got = e, {}
+
+    def __getitem__(self, name: str) -> str:
+        low = name.lower()
+        if low not in self._got:
+            r = self._e.raw(low)
+            if r is None:
+                raise KeyError(name)
+            self._got[low] = self._e.lib.expand(r)
+        return self._got[low]
+
+    def __iter__(self):
+        return (f.name.lower() for f in self._e.fields)
+
+    def __len__(self) -> int:
+        return len(self._e.fields)
+
+
+class _GroupItem(groups.Item):
+    """What a smart group reads from an entry, worked out only when a condition reads it
+    (most conditions read one field: the linked files and URLs are rarely needed)."""
+
+    def __init__(self, e: "Entry"):  # no dataclass __init__: the values come lazily
+        self._e = e
+        self.cite_key, self.type = e.key, e.type
+        self.fields = _LazyFields(e)
+
+    @property
+    def files(self) -> List[str]:
+        return self._e.file_paths()
+
+    @property
+    def urls(self) -> List[str]:
+        return self._e.urls
 
 
 # ---------------------------------------------------------------- the library

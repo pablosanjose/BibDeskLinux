@@ -211,32 +211,6 @@ def autofile_selected(win):
         autofile(win, keys)
 
 
-def file_buttons(win, box: Gtk.Box, e: Entry):
-    row = Gtk.Box(spacing=8)
-    b = Gtk.Button(label="Attach File…", tooltip_text="Link a file to the entry (or drop files on this pane)")
-    b.connect("clicked", lambda *_: attach_dialog(win, e.key))
-    row.append(b)
-    if e.files:
-        a = Gtk.Button(label="AutoFile", tooltip_text="Rename and move the linked files into the papers folder, "
-                                                      "with the names set in Preferences")
-        a.connect("clicked", lambda *_: autofile(win, [e.key]))
-        row.append(a)
-    box.append(row)
-    _drop_files(win, box, e.key)
-
-
-def _drop_files(win, widget: Gtk.Widget, key: str):
-    tgt = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
-
-    def drop(t, value, x, y):
-        paths = [f.get_path() for f in value.get_files() if f.get_path()]
-        if paths:
-            GLib.idle_add(lambda: attach(win, key, paths) and False)
-        return True
-    tgt.connect("drop", drop)
-    widget.add_controller(tgt)
-
-
 def file_row_menu(win, row: Adw.ActionRow, e: Entry, f: links.LinkedFile):
     p = f.path(win.lib.dir)
     ok = bool(p and os.path.exists(p))

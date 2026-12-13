@@ -23,8 +23,8 @@ Python app that edits the `.bib` file the way BibDesk writes it.
 - **Stages 1–5 done** (read, edit, groups, PDF filing, Flatpak packaging), plus undo, copy actions
   and keyword groups. Stage 6 (import by arXiv id or DOI, smart-group editor, more preferences) not
   started.
-- **Tests, all on copies:** 32 unit tests (`python3 -m unittest discover -s tests`);
-  `tools/gui_check.py` drives the real window (22 checks) and passes on the host and inside the
+- **Tests, all on copies:** 35 unit tests (`python3 -m unittest discover -s tests`);
+  `tools/gui_check.py` drives the real window (39 checks) and passes on the host and inside the
   Flatpak runtime; `tools/check_library.py` (read-only, the only tool allowed on the real path)
   rewrites all 3,331 entries and the group block byte for byte.
 - **Installed** on Pablo's Bazzite desktop as a user Flatpak (`io.github.pablosanjose.BibDeskLinux`,
@@ -62,5 +62,26 @@ Python app that edits the `.bib` file the way BibDesk writes it.
 - Mac file names come in NFD ("Pay´a"): normalize to NFC before display.
 - After a save, GTK moved focus to a label being destroyed, which gave `gtk_widget_is_ancestor`
   criticals: `Details._focus_out()` moves focus to the list first.
+- Test runs (`--screenshot`, `tools/gui_check.py`) set `Gio.ApplicationFlags.NON_UNIQUE`, so they
+  never open a window in the app already running. Never isolate them with `dbus-run-session`: its
+  private document portal unmounts the desktop's `/run/user/1000/doc` on exit, and then no Flatpak
+  app starts (fix: `systemctl --user restart xdg-document-portal.service`).
+- The side pane follows BibDesk: linked files (a PDF previewed one page at a time) and web links;
+  the record opens in the editor on double-click or Enter (Ctrl+Shift+O opens the linked file).
+- Never touch a list row's own widgets (cell, row) from a factory's `bind`: GTK may not have
+  parented them yet, and a Python wrapper then frees them (a flood of `GTK_IS_WIDGET` criticals,
+  millions of lines). The row stripes are set from an idle pass, repeated after the next paint
+  because the list view moves rows during layout without notifying the cells.
+- Speed (3,331 entries): window shown in ~0.6 s, sorts and searches ~0.05 s. What it took: the
+  parser jumps from brace to brace with a regex; an `Entry` memoizes its values (it is a view of
+  one snapshot, never changed); smart groups read a lazy `_GroupItem`; the search texts and column
+  places are worked out in idle time after launch. Sorting is done in Python on the store
+  (`Window._apply_sort`): GTK's sorters call Python once per comparison, even with a
+  `NumericSorter` on a Python property (no key caching through the column view's sorter).
+- A shrinkable `Gtk.Picture` has minimum height 0, and a scrolled window's viewport gives its
+  child the minimum height: the details pane's viewport uses `ScrollablePolicy.NATURAL`, or the
+  PDF preview's pages get no height.
+- The GNOME 49 runtime has no Poppler typelib: the Flatpak bundles the pypdfium2 wheel
+  (`flatpak/build.sh` and the manifest, pinned by sha256), unpacked into `/app/share/bibdesklinux`.
 - Runtime differences: host GTK 4.24 / Adw 1.10, Flatpak runtime GNOME 49 has GTK 4.20 / Adw 1.8 /
   Python 3.13. Use nothing newer than the runtime.

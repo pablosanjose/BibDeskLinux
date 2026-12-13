@@ -16,6 +16,22 @@ finish-args:
   # Syncthing's local API, to wait until the library is up to date.
   - --share=network
 modules:
+  # pypdfium2 renders the PDF previews (the GNOME runtime has no Poppler): a wheel
+  # with PDFium built in, unpacked next to the app's package. Keep in step with build.sh.
+  - name: pypdfium2
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/share/bibdesklinux
+      - python3 -m zipfile -e pypdfium2-*.whl /app/share/bibdesklinux
+    sources:
+      - type: file
+        only-arches: [x86_64]
+        url: https://files.pythonhosted.org/packages/c8/e5/2e668bc1bc6fe22f9006694b5571a2dd2c9b874d6a21d16ee839c8f7f6ea/pypdfium2-5.15.2-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+        sha256: dc31aea5b0fb9fefc9b537a65f4113980b2c40798445736a7e6565bc85161e37
+      - type: file
+        only-arches: [aarch64]
+        url: https://files.pythonhosted.org/packages/03/1f/7a18e64c50049dce8512239bcdb9f8469d0a0c352dd42ae85b6b01d143f8/pypdfium2-5.15.2-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl
+        sha256: dd46e93c0c3a73f6cea8489baff6d77a5d0759dd53fbbce0aeb49c91830176fc
   - name: bibdesklinux
     buildsystem: simple
     build-commands:

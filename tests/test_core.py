@@ -474,6 +474,43 @@ class TestSmart(unittest.TestCase):
         self.assertTrue(c.matches(self.item(**{"date-added": "2026-12-13 01:00:00 +0000"}), now))
 
 
+class TestLaunch(unittest.TestCase):
+    def test_launch_paths(self):
+        from bibdesklinux.settings import launch_paths
+        with tempfile.TemporaryDirectory() as d:
+            a, b, c = (os.path.join(d, n) for n in ("a.bib", "b.bib", "c.bib"))
+            for p in (a, b):
+                Path(p).write_text("")
+            gone = os.path.join(d, "gone.bib")
+            self.assertEqual(launch_paths({"launch": "file", "launch_file": b, "session": [a]}), [b])
+            self.assertEqual(launch_paths({"launch": "file", "launch_file": gone, "session": [a]}), [a])
+            self.assertEqual(launch_paths({"launch": "session", "launch_file": b, "session": [a, gone, b]}),
+                             [a, b])
+            self.assertEqual(launch_paths({"launch": "session", "session": [], "recent": [gone, b, a]}), [b])
+            self.assertEqual(launch_paths({"launch": "session", "session": [c], "recent": []}), [])
+
+
+class TestSpeedups(unittest.TestCase):
+    def test_braces(self):
+        text = '@article{k, title = {A {B {C}} "q" \\{x\\}}, note = "a {"} b", year = 2020}'
+        it = bibfile.parse(text)[0]
+        self.assertEqual([f.raw for f in it.fields], ['{A {B {C}} "q" \\{x\\}}', '"a {"} b"', "2020"])
+        self.assertTrue(bibfile.is_delimited("{a}{b}") is False and bibfile.is_delimited("{a{b}c}"))
+
+    def test_lazy_group_item(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "t.bib")
+            Path(p).write_text("@string{prb = {Phys. Rev. B}}\n\n@article{a,\n\tjournal = prb,\n"
+                               "\tkeywords = {rhombohedral, x},\n\ttitle = {T}}\n", "utf-8")
+            lib = Library(p)
+            it = lib.entries[0].group_item()
+            self.assertEqual(dict(it.fields), lib.entries[0].plain_fields())
+            self.assertEqual(it.fields.get("journal"), "Phys. Rev. B")
+            self.assertEqual(it.files, [])
+            self.assertTrue(groups.Condition("Keywords", groups.CONTAIN, "rhombo").matches(it))
+            self.assertTrue(groups.Condition("Any Field", groups.CONTAIN, "Phys").matches(it))
+
+
 class TestSafety(unittest.TestCase):
     def test_no_syncthing(self):
         self.assertIsNone(safety.syncthing_state("/tmp/x.bib") if safety.syncthing_config() is None else None)

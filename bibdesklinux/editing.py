@@ -459,6 +459,7 @@ def install_actions(win):
     act("new-entry", need_lib(lambda: _new_entry(win)), "<Ctrl>n")
     act("edit", need_lib(lambda: _edit(win)), "<Ctrl>e")
     act("paste-bibtex", need_lib(lambda: _paste_bibtex(win)), "<Ctrl><Shift>v")
+    act("add-from-clipboard", need_lib(lambda: _add_from_clipboard(win)), "<Ctrl><Shift>l")
     act("delete", need_lib(lambda: _delete(win)), "<Ctrl>Delete")
     act("generate-keys", need_lib(lambda: _generate_keys(win)), "<Ctrl>k")
     act("copy-key", need_lib(lambda: _copy(win, "key")), "<Ctrl><Shift>c")
@@ -470,7 +471,7 @@ def install_actions(win):
     act("rename-group", need_lib(lambda p: _rename_group(win, p.get_string())), param="s")
     act("delete-group", need_lib(lambda p: _delete_group(win, p.get_string())), param="s")
     act("attach-file", need_lib(lambda: _attach_dialog(win)), "<Ctrl><Shift>a")
-    act("autofile", need_lib(lambda: _autofile_selected(win)))
+    act("autofile", need_lib(lambda: _autofile_selected(win)), "<Ctrl><Shift>k")
     _list_menu(win)
     _list_cells(win)
     _group_menu(win)
@@ -512,30 +513,51 @@ def _paste_bibtex(win):
     win.get_display().get_clipboard().read_text_async(None, got_text)
 
     def resp(dlg, r):
-        if r != "add":
-            return
-        text = view.get_buffer().get_property("text")
-        try:
-            got = import_bibtex(text)
-        except LibraryError as e:
-            _err(win, e, "Nothing added")
-            return
-        keys: List[str] = []
-
-        def build():
-            keys.clear()
-            ch = win.lib.change()
-            for typ, key, fields in got:
-                keep = key if (not gen.get_active() and key and key.lower() not in win.lib.by_key) else ""
-                keys.append(ch.add(typ, fields, keep))
-            if win.group[0] == "static":
-                ch.add_to_group(win.group[1], keys)
-            return ch
-        if commit(win, build):
-            win.refresh(keys)
-            win.toast(f"Added {', '.join(keys)}")
+        if r == "add":
+            _add_bibtex(win, view.get_buffer().get_property("text"), gen.get_active())
     d.connect("response", resp)
     d.present(win)
+
+
+def _add_bibtex(win, text: str, generate: bool = True) -> None:
+    """Add the BibTeX entries in text (to the static group shown, if one is)."""
+    try:
+        got = import_bibtex(text)
+    except LibraryError as e:
+        _err(win, e, "Nothing added")
+        return
+    keys: List[str] = []
+
+    def build():
+        keys.clear()
+        ch = win.lib.change()
+        for typ, key, fields in got:
+            keep = key if (not generate and key and key.lower() not in win.lib.by_key) else ""
+            keys.append(ch.add(typ, fields, keep))
+        if win.group[0] == "static":
+            ch.add_to_group(win.group[1], keys)
+        return ch
+    if commit(win, build):
+        win.refresh(keys)
+        win.toast(f"Added {', '.join(keys)}")
+
+
+def _add_from_clipboard(win):
+    """Ctrl+Shift+L: the BibTeX in the clipboard, added at once as new entries."""
+    if win.details.dirty():
+        win.toast("Save or cancel the entry being edited first")
+        return
+
+    def got_text(c, res):
+        try:
+            t = c.read_text_finish(res)
+        except GLib.Error:
+            t = None
+        if not t or "@" not in t:
+            win.toast("The clipboard holds no BibTeX entry")
+            return
+        _add_bibtex(win, t)
+    win.get_display().get_clipboard().read_text_async(None, got_text)
 
 
 def _delete(win):
@@ -751,6 +773,7 @@ def _entry_menu(win) -> Gio.Menu:
     s.append("Copy BibTeX", "win.copy-bibtex")
     m.append_section(None, s)
     s = Gio.Menu()
+    s.append("Open Linked File", "win.open-linked")
     s.append("Attach File…", "win.attach-file")
     s.append("AutoFile Linked Files", "win.autofile")
     m.append_section(None, s)
@@ -868,11 +891,6 @@ def _group_menu(win):
 def file_row_menu(win, row, e, f):
     from .filing import file_row_menu as m
     m(win, row, e, f)
-
-
-def file_buttons(win, box, e):
-    from .filing import file_buttons as b
-    b(win, box, e)
 
 
 def _attach_dialog(win):

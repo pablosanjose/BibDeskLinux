@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from . import formats
 
@@ -21,6 +21,7 @@ class Preferences(Adw.PreferencesDialog):
         self.win, self.s = win, win.settings
         page = Adw.PreferencesPage(title="BibDesk", icon_name="accessories-dictionary-symbolic")
         self.add(page)
+        page.add(self._launch_group())
 
         g = Adw.PreferencesGroup(title="Cite Keys",
                                  description="Copy the format from BibDesk › Settings › Cite Key, so keys made "
@@ -83,6 +84,71 @@ class Preferences(Adw.PreferencesDialog):
                             subtitle_selectable=True))
         page.add(g)
         self._preview()
+
+    def _launch_group(self) -> Adw.PreferencesGroup:
+        """Application Launch, as BibDesk's: open one library, or the last session."""
+        g = Adw.PreferencesGroup(title="Application Launch")
+        self.launch_file_row = Adw.ActionRow(title="Open file", subtitle_selectable=True)
+        file_check = Gtk.CheckButton(valign=Gtk.Align.CENTER)
+        self.launch_file_row.add_prefix(file_check)
+        self.launch_file_row.set_activatable_widget(file_check)
+        choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+        choose.connect("clicked", lambda *_: self._choose_launch_file())
+        self.launch_file_row.add_suffix(choose)
+        g.add(self.launch_file_row)
+        session = Adw.ActionRow(title="Restore the last session",
+                                subtitle="Reopen the libraries that were open when the app was closed")
+        session_check = Gtk.CheckButton(group=file_check, valign=Gtk.Align.CENTER)
+        session.add_prefix(session_check)
+        session.set_activatable_widget(session_check)
+        g.add(session)
+        (file_check if self.s.get("launch") == "file" else session_check).set_active(True)
+        self.file_check = file_check
+
+        def toggled(check, *_):
+            if not check.get_active():
+                return
+            if check is file_check and not self.s.get("launch_file") and self.win.lib:
+                self.s["launch_file"] = self.win.lib.path  # the library open now, to start with
+            self._set("launch", "file" if check is file_check else "session")
+            self._show_launch_file()
+        file_check.connect("toggled", toggled)
+        session_check.connect("toggled", toggled)
+        self._show_launch_file()
+        return g
+
+    def _show_launch_file(self):
+        p = self.s.get("launch_file") or ""
+        if not p:
+            self.launch_file_row.set_subtitle("No file chosen")
+        else:
+            missing = "" if os.path.isfile(p) else "  (not found)"
+            self.launch_file_row.set_subtitle(GLib.markup_escape_text(
+                p.replace(os.path.expanduser("~"), "~", 1) + missing))
+
+    def _choose_launch_file(self):
+        dlg = Gtk.FileDialog(title="Library to Open at Launch")
+        f = Gtk.FileFilter()
+        f.set_name("BibTeX libraries")
+        f.add_pattern("*.bib")
+        filters = Gio.ListStore(item_type=Gtk.FileFilter)
+        filters.append(f)
+        dlg.set_filters(filters)
+        cur = self.s.get("launch_file") or (self.win.lib.path if self.win.lib else "")
+        if cur:
+            dlg.set_initial_folder(Gio.File.new_for_path(os.path.dirname(cur)))
+
+        def done(d, res):
+            try:
+                gf = d.open_finish(res)
+            except GLib.Error:
+                return
+            if gf and gf.get_path():
+                self.s["launch_file"] = gf.get_path()
+                self.file_check.set_active(True)  # choosing a file means opening it
+                self._set("launch", "file")
+                self._show_launch_file()
+        dlg.open(self.win, None, done)
 
     def _set(self, key, value):
         if key in ("citekey_format", "file_format"):
