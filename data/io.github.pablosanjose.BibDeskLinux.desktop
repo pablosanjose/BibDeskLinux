@@ -10,3 +10,4 @@ Categories=Office;Publishing;
 Keywords=BibTeX;bibliography;references;BibDesk;LaTeX;
 MimeType=text/x-bibtex;
 StartupNotify=true
+DBusActivatable=true

@@ -58,8 +58,14 @@ Each stage ends with its tests passing and a check on a copy of the real library
    local API. Built with `org.flatpak.Builder`, installed per user, tried on Bazzite GNOME.
 6. **Later, if wanted.** Import by arXiv id or DOI; smart group editor; preferences for more of
    BibDesk's options.
+7. **Scripting.** A D-Bus interface after BibDesk's AppleScript dictionary (spec:
+   `~/Repositories/arXiv-AI/SPEC-for-BibDeskLinux.md`): documents, publications by stable ids,
+   fields, import (BibTeX, arXiv), cite keys, linked files and AutoFile, linked URLs, show, save.
+   Changes pending until Save, merged with changes on disk, discarded when a save fails.
+   `scripting.py` (the logic, no D-Bus), `dbus.py` (the thin layer), `arxiv.py` (BibDesk's arXiv
+   parser), D-Bus activation from the Flatpak.
 
-## State (2026-12-13)
+## State (2026-12-13, evening)
 
 - **Stages 1–5 done**, tested on copies of the real library (never on the library itself):
   32 unit tests; `tools/gui_check.py` (22 checks driving the real window: edit, rename a grouped
@@ -77,4 +83,7 @@ Each stage ends with its tests passing and a check on a copy of the real library
 - **Still to check on the Mac:** open in BibDesk a copy with entries made here; a PDF linked here
   (only `relativePath`, no bookmark) must open, and BibDesk should add its bookmark when it next
   saves. Compare the format strings with BibDesk's Settings.
-- Stage 6 not started.
+- **Stage 7 done** (0.2.0): 65 unit tests, `tools/gui_check.py` 58 checks (host and Flatpak
+  runtime), `tools/dbus_check.py` 35 checks through `busctl` (source tree and installed Flatpak,
+  started by D-Bus activation on a private bus). Stage 6: the arXiv import exists, through
+  scripting only.

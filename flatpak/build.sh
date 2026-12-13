@@ -40,6 +40,8 @@ fi
 install -Dm644 "$src/data/$APP.desktop" -t "$f/share/applications"
 install -Dm644 "$src/data/$APP.metainfo.xml" -t "$f/share/metainfo"
 install -Dm644 "$src/data/$APP.svg" -t "$f/share/icons/hicolor/scalable/apps"
+# D-Bus activation (the scripting interface): Flatpak exports this file, rewriting its Exec
+install -Dm644 "$src/data/$APP.service" -t "$f/share/dbus-1/services"
 flatpak build "$work/app" python3 -m compileall -q /app/share/bibdesklinux
 flatpak build-finish "$work/app" --command=bibdesklinux \
     --share=ipc --socket=wayland --socket=fallback-x11 --device=dri \
@@ -55,4 +57,7 @@ if [ "${1:-}" = "--bundle" ]; then
     flatpak build-bundle "$work/repo" "$src/BibDeskLinux.flatpak" "$APP"
     echo "Bundle: $src/BibDeskLinux.flatpak"
 fi
+# the session bus reads service files at start: make it see this one now
+dbus-send --session --type=method_call --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+    org.freedesktop.DBus.ReloadConfig 2>/dev/null || true
 echo "Installed. Run: flatpak run $APP   (or find BibDesk Linux in the app grid)"

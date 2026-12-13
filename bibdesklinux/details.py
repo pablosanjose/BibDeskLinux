@@ -62,7 +62,8 @@ class Details(Gtk.Box):
         tgt = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
 
         def accept(t, drop):
-            return self.current() is not None and self.editor is None
+            e = self.current()
+            return e is not None and self.editor is None and not e.pending
 
         def dropped(t, value, x, y):
             e = self.current()

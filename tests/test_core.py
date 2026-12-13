@@ -482,9 +482,9 @@ class TestLaunch(unittest.TestCase):
             for p in (a, b):
                 Path(p).write_text("")
             gone = os.path.join(d, "gone.bib")
-            self.assertEqual(launch_paths({"launch": "file", "launch_file": b, "session": [a]}), [b])
-            self.assertEqual(launch_paths({"launch": "file", "launch_file": gone, "session": [a]}), [a])
-            self.assertEqual(launch_paths({"launch": "session", "launch_file": b, "session": [a, gone, b]}),
+            self.assertEqual(launch_paths({"launch": "file", "default_library": b, "session": [a]}), [b])
+            self.assertEqual(launch_paths({"launch": "file", "default_library": gone, "session": [a]}), [a])
+            self.assertEqual(launch_paths({"launch": "session", "default_library": b, "session": [a, gone, b]}),
                              [a, b])
             self.assertEqual(launch_paths({"launch": "session", "session": [], "recent": [gone, b, a]}), [b])
             self.assertEqual(launch_paths({"launch": "session", "session": [c], "recent": []}), [])

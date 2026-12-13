@@ -188,7 +188,11 @@ def steps(app, win):
                                           "journal = {Phys. Rev. B}, volume = {99}, year = {1999}}")
     yield 100
     win.activate_action("win.add-from-clipboard", None)
-    yield 1000
+    for _ in range(30):  # the clipboard is read asynchronously (slower in the Flatpak)
+        yield 100
+        if win.lib.entry("Zed:PRB99") is not None:
+            break
+    yield 300
     check("entry added from the clipboard", win.lib.entry("Zed:PRB99") is not None
           and win.selected_keys() == ["Zed:PRB99"])
 
@@ -256,6 +260,124 @@ def steps(app, win):
     check("Mac change kept", "annote = {from the Mac}" in LIB.read_text("utf-8"))
     check("Linux edit written", win.lib.entry("Miao:26").text("title") == "Edited title on Linux")
 
+    # changes made by another program (the scripting interface): pending, shown, saved from the bar
+    doc = win.doc
+    pid = next(p["id"] for p in doc.publications([]) if p["cite key"] == "Miao:26")
+    disk = LIB.read_text("utf-8")
+    doc.set_field(pid, "note", "from a script")
+    yield 300
+
+    def shown(pid):
+        return next((win.sorted.get_item(i).entry for i in range(win.sorted.get_n_items())
+                     if win.sorted.get_item(i).entry.id == pid), None)
+    e = shown(pid)
+    check("pending change shown in the list", e is not None and e.pending and e.text("note") == "from a script")
+    check("pending bar shown", win.pending_revealer.get_reveal_child())
+    check("pending change not written", LIB.read_text("utf-8") == disk)
+    win.select_ids([pid])
+    yield 200
+    win.activate_action("win.edit", None)
+    yield 200
+    check("editor refused on an entry with pending changes", win.details.editor is None)
+    shot(win, "pending")
+    check("saved from the bar", win.save_pending() and "from a script" in LIB.read_text("utf-8"))
+    yield 300
+    check("bar hidden after saving", not win.pending_revealer.get_reveal_child())
+    doc.set_field(pid, "note", "discard me")
+    yield 200
+    win.discard_pending()
+    yield 200
+    check("discarded from the bar", not doc.modified() and "discard me" not in LIB.read_text("utf-8")
+          and not shown(pid).pending)
+
+    # Show: an entry hidden by the search is shown (search cleared) and selected
+    win.search.set_text("zzzz-no-such-entry")
+    yield 500
+    win.show_ids([pid])
+    yield 300
+    check("Show clears the search and selects", win.search.get_text() == ""
+          and [e.id for e in win.selected()] == [pid])
+
+    # a reload keeps the selection, the scroll position and the group
+    n = win.sorted.get_n_items()
+    far = win.sorted.get_item(n - 3).entry
+    win.select_ids([far.id])
+    yield 500
+    adj = win.list_scroll.get_vadjustment()
+    top = adj.get_value()
+    t = LIB.read_text("utf-8")
+    tmp = LIB.with_name(".syncthing.biblio.bib.tmp")
+    tmp.write_text(t.replace("@article{Yu:26,", "@article{Yu:26,\n\tannote = {reload test},", 1), "utf-8")
+    os.replace(tmp, LIB)
+    yield 3000
+    check("reloaded", "reload test" in win.lib.entry("Yu:26").text("annote"))
+    check("reload keeps the selection", [e.id for e in win.selected()] == [far.id])
+    check("reload keeps the scroll position", top > 0 and abs(win.list_scroll.get_vadjustment().get_value() - top) < 2)
+    win.select_keys(["Miao:26"])
+    yield 300
+
+    # the editor and a change on disk to the same field: it asks
+    win.activate_action("win.edit", None)
+    yield 300
+    ed = win.details.editor
+    ed.fields["title"].row.set_text("Title from Linux")
+    ed._kw_add("from-linux")
+    t = LIB.read_text("utf-8")
+    old_title = win.lib.entry("Miao:26").raw("title")
+    LIB.write_text(t.replace(f"title = {old_title}", "title = {Title from the Mac}", 1).replace(
+        "@article{Miao:26,", "@article{Miao:26,\n\tkeywords = {from-mac},", 1), "utf-8")
+    check("a clash asks first", not ed.save())
+    yield 300
+    dlg = win.get_visible_dialog()
+    check("clash dialog", dlg is not None and "Changed on Disk" in dlg.get_heading())
+    shot(win, "clash")
+    dlg.emit("response", "mine")
+    dlg.force_close()
+    yield 400
+    e = win.lib.entry("Miao:26")
+    check("Use Mine writes the edit", e.text("title") == "Title from Linux")
+    check("keywords merged as sets", e.keywords == ["from-mac", "from-linux"])
+
+    # the editor and its entry deleted on disk: it asks before adding it again
+    win.select_keys(["Zed:PRB99"])
+    yield 200
+    win.activate_action("win.edit", None)
+    yield 300
+    ed = win.details.editor
+    ed._add_field("note", "kept")
+    t = LIB.read_text("utf-8")
+    a = t.index("@article{Zed:PRB99,")
+    b = t.index("\n@", a)
+    LIB.write_text(t[:a] + t[b + 1:], "utf-8")
+    check("deleted on disk: asks", not ed.save() and win.lib.entry("Zed:PRB99") is None)
+    yield 300
+    dlg = win.get_visible_dialog()
+    check("deleted dialog", dlg is not None and "Deleted on Disk" in dlg.get_heading())
+    dlg.emit("response", "add")
+    dlg.force_close()
+    yield 400
+    e = win.lib.entry("Zed:PRB99")
+    check("added again with the edit", e is not None and e.text("note") == "kept")
+
+    # a previewed PDF that disappears: no crash, shown as missing
+    pdf = D / "gone.pdf"
+    pdf.write_bytes(b"%PDF-1.4 soon gone")
+    attach(win, "Zed:PRB99", [str(pdf)])
+    yield 300
+    win.select_keys(["Zed:PRB99"])
+    yield 500
+    filed_now = win.lib.entry("Zed:PRB99").file_paths()[0]
+    os.unlink(filed_now)
+    pv = find(win.details, Preview)
+    if pv is not None:
+        pv.show_page(1)
+    win.refresh()
+    yield 400
+    labels = [w.get_label() for w in walk(win.details) if isinstance(w, Gtk.Label)]
+    check("disappeared PDF shown as missing", any("missing on this computer" in (lab or "") for lab in labels)
+          or any("missing on this computer" in (getattr(w, "get_subtitle", lambda: "")() or "")
+                 for w in walk(win.details)))
+
     # preferences
     check("session remembered", app.settings["session"] == [str(LIB)])
     win.activate_action("win.preferences", None)
@@ -266,7 +388,7 @@ def steps(app, win):
     yield 100
     from bibdesklinux.settings import Settings, launch_paths
     saved = Settings()  # as the next launch reads it
-    check("launch with the chosen library", saved["launch"] == "file" and saved["launch_file"] == str(LIB)
+    check("launch with the chosen library", saved["launch"] == "file" and saved["default_library"] == str(LIB)
           and launch_paths(saved) == [str(LIB)])
     yield 100
     app.quit()

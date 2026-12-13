@@ -179,6 +179,8 @@ def attach_dialog(win, key: Optional[str] = None):
     if e is None:
         win.toast("Select one entry to attach a file to")
         return
+    if win.refuse_pending([e]):
+        return
     dlg = Gtk.FileDialog(title=f"Attach a File to {e.key}")
     f = Gtk.FileFilter()
     f.set_name("PDF documents")
@@ -206,12 +208,16 @@ def attach_dialog(win, key: Optional[str] = None):
 
 
 def autofile_selected(win):
+    if win.refuse_pending(win.selected()):
+        return
     keys = win.selected_keys()
     if keys:
         autofile(win, keys)
 
 
 def file_row_menu(win, row: Adw.ActionRow, e: Entry, f: links.LinkedFile):
+    if e.pending:  # changes by another program not saved yet: no file actions until then
+        return
     p = f.path(win.lib.dir)
     ok = bool(p and os.path.exists(p))
     group = Gio.SimpleActionGroup()

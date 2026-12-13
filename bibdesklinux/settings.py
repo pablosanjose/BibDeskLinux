@@ -24,8 +24,10 @@ DEFAULTS: Dict[str, Any] = {
     "check_syncthing": True,
     "default_type": "article",
     "recent": [],
-    "launch": "session",          # at launch: "file" (open launch_file) or "session" (reopen the last ones)
-    "launch_file": "",
+    "launch": "session",          # at launch: "file" (open default_library) or "session" (reopen the last ones)
+    # The default library, as BibDesk's: opened at launch when "launch" is "file". Other
+    # programs read this key to find the library (part of the scripting interface).
+    "default_library": "",
     "session": [],                # libraries open in windows (the last window's kept when it closes)
     "window": {},
     "folded_sections": [],        # sidebar sections folded: "static", "smart", "keyword"
@@ -52,6 +54,8 @@ class Settings(dict):
         try:
             got = json.loads(self.path.read_text("utf-8"))
             if isinstance(got, dict):
+                if got.get("launch_file") and not got.get("default_library"):  # its name before 0.2
+                    got["default_library"] = got["launch_file"]
                 self.update({k: v for k, v in got.items() if k in DEFAULTS})
         except (OSError, ValueError):
             pass
@@ -72,9 +76,9 @@ class Settings(dict):
 
 
 def launch_paths(s) -> list:
-    """Preferences › Application Launch: the chosen library, or the libraries of the last
+    """Preferences › Application Launch: the default library, or the libraries of the last
     session (else the last one opened). Files no longer there are skipped."""
-    if s.get("launch") == "file" and os.path.isfile(s.get("launch_file") or ""):
-        return [s["launch_file"]]
+    if s.get("launch") == "file" and os.path.isfile(s.get("default_library") or ""):
+        return [s["default_library"]]
     paths = [p for p in s.get("session") or [] if os.path.isfile(p)]
     return paths or [p for p in s.get("recent") or [] if os.path.isfile(p)][:1]

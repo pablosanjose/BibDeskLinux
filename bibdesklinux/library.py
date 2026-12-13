@@ -8,6 +8,7 @@ writes by compare-and-swap. Files moved or copied for the change (PDFs) are
 moved back if the library can't be written."""
 from __future__ import annotations
 
+import itertools
 import os
 import re
 import shutil
@@ -46,6 +47,14 @@ class LibraryError(Exception):
     pass
 
 
+# Publication ids: opaque, never reused in a session (see Library._adopt)
+_IDS = itertools.count(1)
+
+
+def new_id() -> str:
+    return f"p{next(_IDS)}"
+
+
 def now() -> str:
     """BibDesk's date format: 2026-12-12 11:46:58 +0100."""
     return time.strftime("%Y-%m-%d %H:%M:%S %z")
@@ -79,8 +88,10 @@ def split_keywords(s: str) -> List[str]:
 class Entry:
     """One entry of the snapshot (read-only view)."""
 
-    def __init__(self, lib: "Library", n: int, item: Item):
-        self.lib, self.n, self.item = lib, n, item
+    pending = False  # a view of the entry with changes not saved yet (scripting.Document)
+
+    def __init__(self, lib: "Library", n: int, item: Item, id: str = ""):
+        self.lib, self.n, self.item, self.id = lib, n, item, id
         self._search: Optional[str] = None
         self._people: Optional[List[Name]] = None
         # values worked out once: an Entry is a view of one snapshot, never changed
@@ -286,6 +297,7 @@ class Library:
         self.blocks: List[Block] = []
         self.macros: Dict[str, str] = {}
         self.undo_stack: List["UndoStep"] = []
+        self.by_id: Dict[str, Entry] = {}
         self.reload()
 
     @property
@@ -305,13 +317,26 @@ class Library:
         except BibFileError as e:
             raise LibraryError(f"The library could not be read: {e}")
 
-    def _adopt(self, snap: Snapshot) -> None:
+    def _adopt(self, snap: Snapshot, renamed: Optional[Dict[str, str]] = None, gone: Iterable[str] = (),
+               new_ids: Optional[Dict[str, List[str]]] = None) -> None:
+        """Read a new state of the file. Each entry keeps its id: matched by cite key
+        (ignoring case; duplicates in order), after the renames (old key -> new key),
+        without the ids gone (deleted), and new_ids (key -> ids) for entries added."""
+        pool: Dict[str, List[str]] = {}
+        for e in self.entries:
+            if e.id in gone:
+                continue
+            k = e.key.lower()
+            pool.setdefault((renamed or {}).get(k, k), []).append(e.id)
+        for k, ids in (new_ids or {}).items():
+            pool.setdefault(k.lower(), []).extend(ids)
         self.snap = snap
         self.entries, self.blocks, self.static, self.smart, self.other_groups = [], [], [], [], []
         self.macros = {}
         for n, it in enumerate(snap.items):
             if it.kind == "entry":
-                self.entries.append(Entry(self, n, it))
+                ids = pool.get(it.key.lower())
+                self.entries.append(Entry(self, n, it, ids.pop(0) if ids else new_id()))
             elif it.kind == "string":
                 self._read_macro(it.text(snap.text))
             elif it.kind == "comment":
@@ -332,6 +357,7 @@ class Library:
         self.by_key: Dict[str, List[Entry]] = {}
         for e in self.entries:
             self.by_key.setdefault(e.key.lower(), []).append(e)
+        self.by_id = {e.id: e for e in self.entries}
         self._mtime = self._stat()
 
     def _read_macro(self, text: str) -> None:
@@ -417,11 +443,12 @@ class Library:
         return [es[0].key for es in self.by_key.values() if len(es) > 1]
 
     # formats
-    def generate_key(self, typ: str, fields: Sequence[Field], current: str = "") -> str:
+    def generate_key(self, typ: str, fields: Sequence[Field], current: str = "",
+                     taken: Optional[set] = None) -> str:
         src = formats.Source({f.name.lower(): self.expand(f.raw) for f in fields}, current, "", self.path)
         try:
-            key = formats.generate(self.settings["citekey_format"], src, formats.CITE_KEY, self.keys_taken(),
-                                   current, self.settings.options())
+            key = formats.generate(self.settings["citekey_format"], src, formats.CITE_KEY,
+                                   self.keys_taken() if taken is None else taken, current, self.settings.options())
         except formats.FormatError as e:
             raise LibraryError(f"Cite key format: {e}")
         if not key:
@@ -603,6 +630,7 @@ class Change:
         self.static: Optional[List[groups.StaticGroup]] = None
         self.file_ops: List[FileOp] = []
         self.trash_after: List[str] = []
+        self.added_ids: List[Optional[str]] = []  # the id each added entry gets (None: a new one)
 
     # entries
     def _pending(self, e: Entry) -> _Pending:
@@ -672,7 +700,7 @@ class Change:
             if other.n != e.n and (other.text("crossref") or "").lower() == old.lower():
                 self.set_raw(other, {"crossref": braced(key)})
 
-    def add(self, typ: str, fields: Sequence[Field], key: str = "") -> str:
+    def add(self, typ: str, fields: Sequence[Field], key: str = "", id: Optional[str] = None) -> str:
         """A new entry (fields raw); its cite key generated if not given. Returns the key."""
         fields = with_fields(list(fields), {"date-added": braced(now()), "date-modified": braced(now())})
         if not key:
@@ -686,6 +714,7 @@ class Change:
         elif key.lower() in self.lib.by_key or key.lower() in {p.key.lower() for p in self.added}:
             raise LibraryError(f"The cite key {key} is already used")
         self.added.append(_Pending(typ.lower(), key, bibfile.sort_fields(fields)))
+        self.added_ids.append(id)
         return key
 
     def delete(self, e: Entry) -> None:
@@ -799,7 +828,15 @@ class Change:
         lib.undo_stack.append(UndoStep(lib.snap.data, snap.data,
                                        [(op.src, op.dst) for op in self.file_ops if op.done and op.move]))
         del lib.undo_stack[:-20]
-        lib._adopt(snap)
+        by_n = {e.n: e for e in lib.entries}
+        renamed = {by_n[n].key.lower(): p.key.lower() for n, p in self.changed.items()
+                   if n in by_n and n not in self.deleted and by_n[n].key != p.key}
+        gone = {by_n[n].id for n in self.deleted if n in by_n}
+        new_ids: Dict[str, List[str]] = {}
+        for p, i in zip(self.added, self.added_ids):
+            if i:
+                new_ids.setdefault(p.key.lower(), []).append(i)
+        lib._adopt(snap, renamed, gone, new_ids)
         for p in self.trash_after:
             trash(p)
 

@@ -1,4 +1,6 @@
-"""The application: one window per library."""
+"""The application: one window per library, and the scripting interface (dbus.py)
+on its D-Bus connection. Started by D-Bus activation (--gapplication-service), it
+opens no window, and quits about 30 s after the last call if none was opened."""
 from __future__ import annotations
 
 import os
@@ -35,7 +37,9 @@ row.dropping { background: alpha(@accent_bg_color, 0.3); }
 columnview.data-table > listview > row.odd:not(:selected) { background-image: image(alpha(@window_fg_color, 0.035)); }
 .details-scroll:drop(active) { box-shadow: inset 0 0 0 2px @accent_color; }
 .entry-authors { font-size: 0.95em; }
+.pending-bar { background: alpha(@accent_bg_color, 0.18); padding: 6px 12px; }
 """
+INACTIVITY = 30_000  # ms: a service started by D-Bus activation quits this long after its last call
 
 
 class Application(Adw.Application):
@@ -43,6 +47,8 @@ class Application(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_OPEN)
         self.settings = Settings()
         self.screenshot = None
+        from .dbus import Scripting
+        self.scripting = Scripting(self)
         GLib.set_application_name("BibDesk Linux")
         self.add_main_option("screenshot", 0, GLib.OptionFlags.NONE, GLib.OptionArg.FILENAME,
                              "Render the window to a PNG file and quit (for testing)", "FILE")
@@ -55,13 +61,25 @@ class Application(Adw.Application):
             self.set_flags(self.get_flags() | Gio.ApplicationFlags.NON_UNIQUE)
         return -1
 
+    def do_dbus_register(self, connection, object_path):
+        if not Adw.Application.do_dbus_register(self, connection, object_path):
+            return False
+        self.scripting.register(connection, object_path)
+        return True
+
+    def do_dbus_unregister(self, connection, object_path):
+        self.scripting.unregister(connection)
+        Adw.Application.do_dbus_unregister(self, connection, object_path)
+
     def do_startup(self):
         Adw.Application.do_startup(self)
+        if self.get_flags() & Gio.ApplicationFlags.IS_SERVICE:
+            self.set_inactivity_timeout(INACTIVITY)
         css = Gtk.CssProvider()
         css.load_from_string(CSS)
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        for name, cb, accel in (("quit", lambda *a: self.quit(), "<Ctrl>q"),
+        for name, cb, accel in (("quit", lambda *a: self.close_all(), "<Ctrl>q"),
                                 ("about", self.on_about, None),
                                 ("new-window", lambda *a: self.new_window(None), "<Ctrl><Shift>n")):
             act = Gio.SimpleAction.new(name, None)
@@ -80,9 +98,68 @@ class Application(Adw.Application):
 
     def new_window(self, path):
         from .window import Window
+        if path:
+            win = self.window_for(path)
+            if win is not None:  # already open: its window, as BibDesk does
+                win.present()
+                return win
         win = Window(self, path)
         win.present()
         return win
+
+    def close_all(self):
+        """Quit: each window closes as its close button does (it may ask first)."""
+        for w in list(self.get_windows()):
+            w.close()
+            if w.get_visible():
+                return  # it asked: the rest wait
+        self.quit()  # (a service started by D-Bus would otherwise wait for its timeout)
+
+    # ------------------------------------------------------------ documents (scripting)
+    def window_for(self, path: str):
+        real = os.path.realpath(os.path.expanduser(path))
+        return next((w for w in self.get_windows() if getattr(w, "lib", None) is not None and w.lib.path == real),
+                    None)
+
+    def documents(self):
+        out, seen = [], set()
+        for w in self.get_windows():
+            doc = getattr(w, "doc", None)
+            if doc is not None and doc.path not in seen:
+                seen.add(doc.path)
+                out.append(doc)
+        return out
+
+    def document(self, path: str):
+        w = self.window_for(path)
+        return w.doc if w is not None else None
+
+    def open_document(self, path: str):
+        """The library's document, opened in a window if it isn't open."""
+        from .library import Library, LibraryError
+        from .scripting import ScriptError
+        from .window import Window
+        doc = self.document(path)
+        if doc is not None:
+            return doc
+        real = os.path.realpath(os.path.expanduser(path))
+        if not os.path.isfile(real):
+            raise ScriptError("Failed", f"No library {path} (BibDesk Linux sees only files in your home folder)")
+        try:
+            lib = Library(real, self.settings)
+        except LibraryError as e:
+            raise ScriptError("Failed", str(e))
+        win = Window(self, None, lib=lib)
+        win.present()
+        return win.doc
+
+    def show(self, doc, ids):
+        from .scripting import ScriptError
+        win = self.window_for(doc.path)
+        bad = [i for i in ids if doc.view(i) is None]
+        if bad:
+            raise ScriptError("NoSuchPublication", f"No publication {bad[0]} in {doc.lib.name}")
+        win.show_ids(ids)
 
     def on_about(self, *a):
         about = Adw.AboutDialog(application_name="BibDesk Linux", application_icon=APP_ID,

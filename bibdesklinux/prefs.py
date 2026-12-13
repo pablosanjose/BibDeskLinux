@@ -86,17 +86,21 @@ class Preferences(Adw.PreferencesDialog):
         self._preview()
 
     def _launch_group(self) -> Adw.PreferencesGroup:
-        """Application Launch, as BibDesk's: open one library, or the last session."""
-        g = Adw.PreferencesGroup(title="Application Launch")
-        self.launch_file_row = Adw.ActionRow(title="Open file", subtitle_selectable=True)
-        file_check = Gtk.CheckButton(valign=Gtk.Align.CENTER)
-        self.launch_file_row.add_prefix(file_check)
-        self.launch_file_row.set_activatable_widget(file_check)
+        """The default library, and Application Launch, as BibDesk's: open the default
+        library, or the last session. Other programs (scripts) find the library through
+        the default_library setting."""
+        g = Adw.PreferencesGroup(title="Default Library and Launch")
+        self.launch_file_row = Adw.ActionRow(title="Default library", subtitle_selectable=True)
         choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
         choose.connect("clicked", lambda *_: self._choose_launch_file())
         self.launch_file_row.add_suffix(choose)
         g.add(self.launch_file_row)
-        session = Adw.ActionRow(title="Restore the last session",
+        opening = Adw.ActionRow(title="At launch, open the default library")
+        file_check = Gtk.CheckButton(valign=Gtk.Align.CENTER)
+        opening.add_prefix(file_check)
+        opening.set_activatable_widget(file_check)
+        g.add(opening)
+        session = Adw.ActionRow(title="At launch, restore the last session",
                                 subtitle="Reopen the libraries that were open when the app was closed")
         session_check = Gtk.CheckButton(group=file_check, valign=Gtk.Align.CENTER)
         session.add_prefix(session_check)
@@ -108,8 +112,8 @@ class Preferences(Adw.PreferencesDialog):
         def toggled(check, *_):
             if not check.get_active():
                 return
-            if check is file_check and not self.s.get("launch_file") and self.win.lib:
-                self.s["launch_file"] = self.win.lib.path  # the library open now, to start with
+            if check is file_check and not self.s.get("default_library") and self.win.lib:
+                self.s["default_library"] = self.win.lib.path  # the library open now, to start with
             self._set("launch", "file" if check is file_check else "session")
             self._show_launch_file()
         file_check.connect("toggled", toggled)
@@ -118,7 +122,7 @@ class Preferences(Adw.PreferencesDialog):
         return g
 
     def _show_launch_file(self):
-        p = self.s.get("launch_file") or ""
+        p = self.s.get("default_library") or ""
         if not p:
             self.launch_file_row.set_subtitle("No file chosen")
         else:
@@ -127,14 +131,14 @@ class Preferences(Adw.PreferencesDialog):
                 p.replace(os.path.expanduser("~"), "~", 1) + missing))
 
     def _choose_launch_file(self):
-        dlg = Gtk.FileDialog(title="Library to Open at Launch")
+        dlg = Gtk.FileDialog(title="Default Library")
         f = Gtk.FileFilter()
         f.set_name("BibTeX libraries")
         f.add_pattern("*.bib")
         filters = Gio.ListStore(item_type=Gtk.FileFilter)
         filters.append(f)
         dlg.set_filters(filters)
-        cur = self.s.get("launch_file") or (self.win.lib.path if self.win.lib else "")
+        cur = self.s.get("default_library") or (self.win.lib.path if self.win.lib else "")
         if cur:
             dlg.set_initial_folder(Gio.File.new_for_path(os.path.dirname(cur)))
 
@@ -144,9 +148,7 @@ class Preferences(Adw.PreferencesDialog):
             except GLib.Error:
                 return
             if gf and gf.get_path():
-                self.s["launch_file"] = gf.get_path()
-                self.file_check.set_active(True)  # choosing a file means opening it
-                self._set("launch", "file")
+                self._set("default_library", os.path.realpath(gf.get_path()))
                 self._show_launch_file()
         dlg.open(self.win, None, done)
 

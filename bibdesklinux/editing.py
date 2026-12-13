@@ -194,6 +194,8 @@ class Editor(Gtk.Box):
             gg.add(wrap)
             self.append(gg)
         self.orig_groups_shown = {n for n, cb in self.group_checks.items() if cb.get_active()}
+        self._resolved = False   # changes on disk to the fields edited here: answered
+        self._skip: set = set()  # the fields whose version on disk is kept
 
         if e:
             info = Gtk.Label(xalign=0, wrap=True, label=f"Added {e.date_added or '—'}, modified "
@@ -376,6 +378,78 @@ class Editor(Gtk.Box):
             return
         self.key_row.set_text(key)
 
+    # changes on disk while editing
+    def clashes(self, e: Entry) -> List[tuple]:
+        """(name, on disk now, edited here) for what was changed both here and on disk
+        since the editor opened (keywords are merged, never a clash)."""
+        out = []
+        for n, v in self.changed_fields().items():
+            theirs = e.text(n).strip()
+            if theirs != (self.orig.get(n) or "").strip() and theirs != (v or "").strip():
+                out.append((n, theirs, (v or "").strip()))
+        if self.type() != self.orig_type and e.type.lower() not in (self.orig_type.lower(), self.type().lower()):
+            out.append(("type", e.type, self.type()))
+        key = self.key_row.get_text().strip() or self.orig_key
+        if key != self.orig_key and e.key != self.orig_key:
+            out.append(("cite key", e.key, key))
+        return out
+
+    def _keywords_now(self, e: Entry) -> List[str]:
+        """The keywords to write: as edited here, merged with a change made on disk
+        meanwhile (as sets: theirs, less those removed here, plus those added here)."""
+        orig = {k.lower() for k in self.orig_keywords}
+        if [k.lower() for k in e.keywords] == [k.lower() for k in self.orig_keywords]:
+            return list(self.keywords)
+        mine = {k.lower() for k in self.keywords}
+        out = [k for k in e.keywords if not (k.lower() in orig and k.lower() not in mine)]
+        for k in self.keywords:
+            if k.lower() not in orig and k.lower() not in {x.lower() for x in out}:
+                out.append(k)
+        return out
+
+    def _ask_clash(self, clash):
+        def short(t):
+            return (t[:60] + "…") if len(t) > 60 else (t or "(empty)")
+        body = "\n".join(f"{n}: on disk now “{short(theirs)}”, yours “{short(mine)}”" for n, theirs, mine in clash)
+        d = Adw.AlertDialog(heading="Changed on Disk While You Were Editing",
+                            body=f"The library changed on disk (a sync from the Mac?), and so did what you "
+                                 f"edited:\n\n{body}")
+        d.add_response("cancel", "Keep Editing")
+        d.add_response("theirs", "Keep Theirs")
+        d.add_response("mine", "Use Mine")
+        d.set_response_appearance("mine", Adw.ResponseAppearance.SUGGESTED)
+
+        def resp(dlg, r):
+            if r in ("theirs", "mine"):
+                self._resolved = True
+                self._skip = {n for n, _, _ in clash} if r == "theirs" else set()
+                self.save()
+        d.connect("response", resp)
+        d.present(self.win)
+
+    def _ask_deleted(self):
+        d = Adw.AlertDialog(heading="Entry Deleted on Disk",
+                            body=f"{self.orig_key} was deleted on disk (on the Mac?) while you were editing it. "
+                                 "Add it again with your changes?")
+        d.add_response("cancel", "Keep Editing")
+        d.add_response("discard", "Discard Edit")
+        d.add_response("add", "Add It Again")
+        d.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+        d.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+
+        def resp(dlg, r):
+            if r == "add":
+                # saved as a new entry, with its cite key and its links
+                self._extra = [Field(f.name, f.raw) for f in self.entry.fields if INTERNAL.fullmatch(f.name)]
+                self.entry = None
+                if not self.key_row.get_text().strip():
+                    self.key_row.set_text(self.orig_key)
+                self.save()
+            elif r == "discard":
+                self.cancel()
+        d.connect("response", resp)
+        d.present(self.win)
+
     # saving
     def cancel(self):
         self.win.details.end_edit([self.orig_key] if self.orig_key else None)
@@ -388,6 +462,23 @@ class Editor(Gtk.Box):
             self.cancel()
             return True
         out = {}
+        if self.entry is not None:
+            lib = self.lib
+            try:
+                if lib.changed_on_disk():
+                    lib.reload()
+                    self.win.refresh()
+            except LibraryError as err:
+                _err(self.win, err)
+                return False
+            now_e = lib.entry(self.orig_key)
+            if now_e is None:
+                self._ask_deleted()
+                return False
+            clash = self.clashes(now_e)
+            if clash and not self._resolved:
+                self._ask_clash(clash)
+                return False
 
         def build():
             lib = self.lib
@@ -400,8 +491,9 @@ class Editor(Gtk.Box):
                         fields.append(Field(n, encode_value(n, v, None, lib.macros)))
                 if self.keywords:
                     fields.append(Field("keywords", encode_value("keywords", ", ".join(self.keywords))))
+                fields += getattr(self, "_extra", [])
                 url = next((bibfile.plain(f.raw) for f in fields if f.name == "url"), "")
-                if url:
+                if url and not any(f.name.startswith("bdsk-url-") for f in fields):
                     fields.append(Field("bdsk-url-1", bibfile.braced(url)))
                 if not fields:
                     raise LibraryError("The entry is empty")
@@ -412,14 +504,22 @@ class Editor(Gtk.Box):
                 return ch
             e = lib.entry(self.orig_key)  # (after a reload, the entry as it is now)
             if e is None:
-                raise LibraryError(f"The entry {self.orig_key} is no longer in the library")
+                raise LibraryError(f"The entry {self.orig_key} was deleted on disk meanwhile: save again to "
+                                   "decide what to do")
+            if not self._resolved and self.clashes(e):
+                raise LibraryError("What you edited changed on disk meanwhile: save again to see the changes")
             for n, v in self.changed_fields().items():
-                ch.set_text(e, n, v)
+                if n not in self._skip:
+                    ch.set_text(e, n, v)
             if [k.lower() for k in self.keywords] != [k.lower() for k in self.orig_keywords]:
-                ch.set_keywords(e, self.keywords)
-            if self.type() != self.orig_type:
+                ks = self._keywords_now(e)
+                if [k.lower() for k in ks] != [k.lower() for k in e.keywords]:
+                    ch.set_keywords(e, ks)
+            if self.type() != self.orig_type and "type" not in self._skip:
                 ch.set_type(e, self.type())
             new_key = key or self.orig_key
+            if "cite key" in self._skip:
+                new_key = e.key
             if new_key != e.key:
                 ch.set_key(e, new_key)
             want = self.groups_wanted()
@@ -486,7 +586,7 @@ def _new_entry(win):
 
 def _edit(win):
     e = win.details.current()
-    if e is not None and win.details.editor is None:
+    if e is not None and win.details.editor is None and not win.refuse_pending([e]):
         win.details.edit(e)
 
 
@@ -562,7 +662,7 @@ def _add_from_clipboard(win):
 
 def _delete(win):
     es = win.selected()
-    if not es or win.details.dirty():
+    if not es or win.details.dirty() or win.refuse_pending(es):
         return
     files = [p for e in es for p in e.file_paths() if os.path.exists(p)]
     d = Adw.AlertDialog(heading=f"Delete {len(es)} entr{'y' if len(es) == 1 else 'ies'}?",
@@ -598,7 +698,7 @@ def _delete(win):
 
 def _generate_keys(win):
     es = win.selected()
-    if not es:
+    if not es or win.refuse_pending(es):
         return
     done: Dict[str, str] = {}
 
@@ -668,6 +768,8 @@ def _ask_name(win, heading: str, initial: str, action: str, done: Callable[[str]
 
 
 def _new_group(win):
+    if win.refuse_pending(win.selected()):
+        return
     keys = win.selected_keys()
 
     def done(name):
@@ -688,7 +790,7 @@ def _new_group(win):
 
 
 def _add_to_group(win, name: str, keys: List[str]):
-    if not keys:
+    if not keys or win.refuse_pending(e for e in win.selected() if e.key in keys):
         return
     g = win.lib.static_group(name)
     if g and all(k in g.keys for k in keys):
@@ -706,6 +808,8 @@ def _add_to_group(win, name: str, keys: List[str]):
 
 def _remove_from_group(win):
     kind, name = win.group
+    if win.refuse_pending(win.selected()):
+        return
     keys = win.selected_keys()
     if kind != "static" or not keys:
         win.toast("Select entries in a static group to remove them from it")

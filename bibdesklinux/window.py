@@ -95,11 +95,14 @@ class Row(GObject.Object):
 
 
 class Window(Adw.ApplicationWindow):
-    def __init__(self, app, path: Optional[str]):
+    def __init__(self, app, path: Optional[str], lib: Optional[Library] = None):
         super().__init__(application=app)
         self.app = app
         self.settings = app.settings
         self.lib: Optional[Library] = None
+        self.doc = None  # scripting.Document: the library as other programs see it
+        self._shown: List[Entry] = []  # the entries in the list (pending changes applied)
+        self._doc_refresh = 0
         self.group = (LIBRARY, "")
         self.group_members: Optional[set] = None
         self.search_terms: List[str] = []
@@ -136,6 +139,7 @@ class Window(Adw.ApplicationWindow):
         tv.add_top_bar(self.header)
         self.banner = Adw.Banner(revealed=False)
         tv.add_top_bar(self.banner)
+        tv.add_top_bar(self._pending_bar())
         self.stack.add_named(tv, "library")
 
         toggle = Gtk.ToggleButton(icon_name="sidebar-show-symbolic", tooltip_text="Show Groups (F9)", active=True)
@@ -209,6 +213,7 @@ class Window(Adw.ApplicationWindow):
         self.columns.get_sorter().connect("changed", lambda *_: self._apply_sort())
         self.columns.sort_by_column(self._cols["Added"], Gtk.SortType.DESCENDING)
         lsw = Gtk.ScrolledWindow(child=self.columns, vexpand=True, hexpand=True)
+        self.list_scroll = lsw
 
         from .details import Details
         self.details = Details(self)
@@ -235,8 +240,8 @@ class Window(Adw.ApplicationWindow):
         self.connect("close-request", self.on_close)
         self.stack.set_visible_child_name("empty")
         self.update_recent()
-        if path:
-            self.open_library(path)
+        if path or lib is not None:
+            self.open_library(path, lib)
         if app.screenshot:
             sel = os.environ.get("BDL_TEST_SELECT")
             if sel:
@@ -326,14 +331,20 @@ class Window(Adw.ApplicationWindow):
                     self.open_library(gf.get_path())
         dlg.open(self, None, done)
 
-    def open_library(self, path: str):
-        try:
-            lib = Library(path, self.settings)
-        except LibraryError as e:
-            self.error("The library could not be opened", str(e))
+    def open_library(self, path: Optional[str], lib: Optional[Library] = None):
+        if self.doc is not None and self.doc.modified():
+            self.toast("Save or discard the changes made by another program first")
             return
+        if lib is None:
+            try:
+                lib = Library(path, self.settings)
+            except LibraryError as e:
+                self.error("The library could not be opened", str(e))
+                return
         old = self.lib.path if self.lib else None
         self.lib = lib
+        from .scripting import Document
+        self.doc = Document(lib, self._doc_changed)
         self.settings.add_recent(lib.path)
         if not getattr(self.app, "session_started", False):  # this run's session: what is open now
             self.app.session_started = True
@@ -363,7 +374,7 @@ class Window(Adw.ApplicationWindow):
         places for the columns shown, so the first search and sorts are quick."""
         self._warm_gen = gen = getattr(self, "_warm_gen", 0) + 1
         lib = self.lib
-        work = iter([lambda e=e: e.search_text() for e in lib.entries] +
+        work = iter([lambda e=e: e.search_text() for e in self._shown] +
                     [lambda i=i: self._ranks(i) for i, c in enumerate(COLUMNS) if self._cols[c[0]].get_visible()])
 
         def step():
@@ -397,23 +408,107 @@ class Window(Adw.ApplicationWindow):
                                       "against the new version when you save.")
                 self.banner.set_revealed(True)
                 return
-        keys = self.selected_keys()
         try:
             self.lib.reload()
         except LibraryError as e:
             self.error("The library could not be reloaded", str(e))
             return
-        self.refresh(keys)
+        self.refresh()  # selection (by id), scroll position and group kept
         self.toast("The library changed on disk and was reloaded" if not force else "Reloaded")
 
     def refresh(self, select_keys: Optional[List[str]] = None, keep_scroll: bool = True):
-        """Rebuild the views after the library changed (selection kept by cite key)."""
+        """Rebuild the views after the library changed: select_keys selected (and
+        scrolled to), else the selection (by id) and the scroll position kept."""
+        ids = [e.id for e in self.selected()] if select_keys is None else None
+        adj = self.list_scroll.get_vadjustment()
+        top = adj.get_value()
         self.fill_groups(keep=True)
-        self.fill_entries(select_keys)
+        self.fill_entries(select_keys, ids=ids)
+        if select_keys is None and keep_scroll:
+            self._keep_scroll(adj, top)
         self.update_banner()
         self._warm_up()
 
+    def _keep_scroll(self, adj: Gtk.Adjustment, top: float):
+        """Scroll back to top while the list measures its new rows (GTK sets the height
+        in steps, after the next frames), for half a second."""
+        def put(*_):
+            adj.set_value(min(top, max(0.0, adj.get_upper() - adj.get_page_size())))
+        put()
+        hid = adj.connect("changed", put)
+
+        def stop():
+            adj.disconnect(hid)
+            put()
+            return False
+        GLib.timeout_add(500, stop)
+
+    # ------------------------------------------------------------ changes made by other programs
+    def _doc_changed(self):
+        """The document's view changed (a script's call, a reload, a save): the list
+        and the bar follow, once per burst of calls."""
+        if not self._doc_refresh:
+            self._doc_refresh = GLib.idle_add(self._refresh_from_doc)
+
+    def _refresh_from_doc(self):
+        self._doc_refresh = 0
+        if self.lib is not None:
+            self.refresh()
+        return False
+
+    def _pending_bar(self) -> Gtk.Widget:
+        box = Gtk.Box(spacing=8, css_classes=["pending-bar"])
+        box.append(Gtk.Label(label="Changes made by another program are not saved yet", xalign=0, hexpand=True,
+                             wrap=True))
+        discard = Gtk.Button(label="Discard")
+        discard.connect("clicked", lambda *_: self.discard_pending())
+        save = Gtk.Button(label="Save", css_classes=["suggested-action"])
+        save.connect("clicked", lambda *_: self.save_pending())
+        box.append(discard)
+        box.append(save)
+        self.pending_revealer = Gtk.Revealer(child=box, reveal_child=False)
+        return self.pending_revealer
+
+    def save_pending(self) -> bool:
+        from .scripting import ScriptError
+        try:
+            self.doc.save()
+        except ScriptError as e:
+            self.error("Not saved", f"{e}\n\nThe changes were discarded.")
+            return False
+        self.toast("Saved the changes made by another program")
+        return True
+
+    def discard_pending(self):
+        self.doc.revert()
+        self.toast("Discarded the changes made by another program")
+
+    def refuse_pending(self, entries) -> bool:
+        """True (and says so) if one of the entries has changes made by another program
+        that are not saved: the app's own editing leaves it alone until then."""
+        if any(getattr(e, "pending", False) for e in entries):
+            self.toast("This entry has changes made by another program that are not saved yet: "
+                       "save or discard them first")
+            return True
+        return False
+
+    def show_ids(self, ids: List[str]):
+        """Scripting's Show: select the entries (clearing the search and showing the whole
+        library if they are hidden), scroll to the first, and bring the window up."""
+        shown = {self.sorted.get_item(i).entry.id for i in range(self.sorted.get_n_items())}
+        if any(i not in shown for i in ids):
+            self.search.set_text("")
+            self.search_terms = []
+            self.groups.select_row(self.groups.get_row_at_index(0))
+            self.group = (LIBRARY, "")
+            self._compute_members()
+            self.filter.changed(Gtk.FilterChange.DIFFERENT)
+            self.update_count()
+        self.select_ids(ids)
+        self.present()
+
     def update_banner(self):
+        self.pending_revealer.set_reveal_child(bool(self.doc is not None and self.doc.modified()))
         why = None
         if self.lib:
             why = self.lib.blocked() if self.settings.get("check_syncthing", True) else None
@@ -591,7 +686,7 @@ class Window(Adw.ApplicationWindow):
                     return _natural(key(e))
             else:
                 k = key
-            keyed = sorted(((k(e), e.n) for e in self.lib.entries), key=lambda t: t[0])
+            keyed = sorted(((k(e), e.n) for e in self._shown), key=lambda t: t[0])
             got, rank, last = {}, 0, object()
             for kv, n in keyed:
                 if kv != last:
@@ -684,16 +779,32 @@ class Window(Adw.ApplicationWindow):
         self.settings["columns"] = {t: c.get_visible() for t, c in self._cols.items()}
         self.settings.save()
 
-    def fill_entries(self, select_keys: Optional[List[str]] = None):
+    def fill_entries(self, select_keys: Optional[List[str]] = None, ids: Optional[List[str]] = None):
         self._rank_cache = {}  # a new library state: places worked out again when asked
-        rows = self._ordered([Row(e) for e in self.lib.entries])
+        self._shown = self.doc.entries() if self.doc is not None else list(self.lib.entries)
+        rows = self._ordered([Row(e) for e in self._shown])
         self.store.splice(0, self.store.get_n_items(), rows)
         self.filter.changed(Gtk.FilterChange.DIFFERENT)
         self.update_count()
         if select_keys:
             self.select_keys(select_keys)
+        elif ids:
+            self.select_ids(ids, scroll=False)
         else:
             self.details.show([])
+
+    def select_ids(self, ids: List[str], scroll: bool = True):
+        want = set(ids)
+        self.selection.unselect_all()
+        first = None
+        for i in range(self.sorted.get_n_items()):
+            if self.sorted.get_item(i).entry.id in want:
+                self.selection.select_item(i, False)
+                if first is None:
+                    first = i
+        if first is not None and scroll:
+            self.columns.scroll_to(first, None, Gtk.ListScrollFlags.NONE, None)
+        self.on_selection()
 
     def select_keys(self, keys: List[str], scroll: bool = True):
         want = {k.lower() for k in keys}
@@ -727,6 +838,8 @@ class Window(Adw.ApplicationWindow):
     def on_activate(self, pos: int):
         """Double-click or Enter: edit the entry in the side pane, as BibDesk does."""
         e = self.sorted.get_item(pos).entry
+        if self.refuse_pending([e]):
+            return
         if self.details.dirty():
             if getattr(self.details.editor.entry, "key", None) != e.key:
                 self.toast("Save or cancel the entry being edited first")
@@ -767,13 +880,33 @@ class Window(Adw.ApplicationWindow):
 
     def update_count(self):
         n = self.filtered.get_n_items()
-        total = len(self.lib.entries) if self.lib else 0
+        total = len(self._shown) if self.lib else 0
         kind, name = self.group
         where = "Library" if kind == LIBRARY else name
         self.count.set_text(f"{n} of {total} entries — {where}" if n != total else f"{total} entries")
 
     # ------------------------------------------------------------ closing
     def on_close(self, *a):
+        if self.doc is not None and self.doc.modified():
+            d = Adw.AlertDialog(heading="Save the changes made by another program?",
+                                body="A program (a script) changed this library through BibDesk Linux, and its "
+                                     "changes are not saved yet.")
+            d.add_response("cancel", "Cancel")
+            d.add_response("discard", "Discard")
+            d.add_response("save", "Save")
+            d.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+            d.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+
+            def resp_pending(dlg, r):
+                if r == "save" and not self.save_pending():
+                    return
+                if r in ("save", "discard"):
+                    if self.doc.modified():
+                        self.doc.revert()
+                    self.close()
+            d.connect("response", resp_pending)
+            d.present(self)
+            return True
         if self.details.dirty():
             d = Adw.AlertDialog(heading="Save the edited entry?",
                                 body="The entry being edited has changes that are not saved.")
