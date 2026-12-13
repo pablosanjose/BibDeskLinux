@@ -827,7 +827,7 @@ def _add_to_group(win, name: str, keys: List[str]):
         ch.add_to_group(name, keys)
         return ch
     if commit(win, build):
-        win.refresh(win.selected_keys() or keys)
+        win.refresh_groups()
         win.toast(f"Added {len(keys)} to {name}")
 
 
@@ -845,7 +845,7 @@ def _remove_from_group(win):
         ch.remove_from_group(name, keys)
         return ch
     if commit(win, build):
-        win.refresh()
+        win.refresh_groups()
         win.toast(f"Removed {len(keys)} from {name}")
 
 

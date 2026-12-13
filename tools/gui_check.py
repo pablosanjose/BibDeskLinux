@@ -200,9 +200,34 @@ def steps(app, win):
     g = win.lib.static[1].name
     win.select_keys(["Olund:PRL26"])
     yield 200
+    rows_before = [win.store.get_item(i) for i in range(win.store.get_n_items())]
     win.activate_action("win.add-to-group", GLib.Variant.new_string(g))
     yield 300
     check("added to group", "Olund:PRL26" in win.lib.static_group(g).keys)
+    # the list is not rebuilt (a rebuild under a drag moved the selection to the first row):
+    # the same rows, holding the new library's entries
+    rows_after = [win.store.get_item(i) for i in range(win.store.get_n_items())]
+    check("adding to a group keeps the list's rows", rows_after == rows_before
+          and all(r.entry is win.lib.entry(r.entry.key) for r in rows_after[:50])
+          and win.selected_keys() == ["Olund:PRL26"] and win.details.current() is win.lib.entry("Olund:PRL26"))
+    # removed from the group shown: it leaves the list
+    i = 0
+    while (r := win.groups.get_row_at_index(i)) is not None and not (getattr(r, "kind", "") == "static"
+                                                                      and r.name == g):
+        i += 1
+    win.groups.select_row(r)
+    yield 300
+    n_in = win.sorted.get_n_items()
+    win.select_keys(["Olund:PRL26"])
+    win.activate_action("win.remove-from-group", None)
+    yield 300
+    check("removed from the group shown", "Olund:PRL26" not in win.lib.static_group(g).keys
+          and win.sorted.get_n_items() == n_in - 1)
+    win.groups.select_row(win.groups.get_row_at_index(0))
+    yield 300
+    win.select_keys(["Olund:PRL26"])
+    win.activate_action("win.add-to-group", GLib.Variant.new_string(g))
+    yield 300
 
     # attach a PDF: AutoFile renames and moves it into Bibdesk/
     src = D / "download.pdf"

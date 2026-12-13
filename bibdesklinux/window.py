@@ -478,6 +478,36 @@ class Window(Adw.ApplicationWindow):
         self.update_banner()
         self._warm_up()
 
+    def refresh_groups(self):
+        """After a change to static groups only (entries added to or removed from one):
+        the list keeps its rows, which get the new library's entries, so the selection,
+        the scroll position and the rows under the pointer stay as they are. Rebuilding the
+        list in the middle of a drag onto a group moved the selection to the first row.
+        If an entry did change after all, a full refresh."""
+        new = self.doc.entries() if self.doc is not None else list(self.lib.entries)
+        by_id = {e.id: e for e in new}
+        rows = [self.store.get_item(i) for i in range(self.store.get_n_items())]
+
+        def same(e) -> bool:
+            n = by_id.get(e.id)
+            return n is not None and (n.key, n.type, n.pending, [(f.name, f.raw) for f in n.fields]) == \
+                (e.key, e.type, e.pending, [(f.name, f.raw) for f in e.fields])
+        if len(rows) != len(new) or not all(same(r.entry) for r in rows):
+            self.refresh()
+            return
+        members = {r.entry.id for r in rows if self.group_members is None or r.entry.n in self.group_members}
+        for r in rows:
+            r.entry = by_id[r.entry.id]
+        self._shown = new
+        self._rank_cache = {}  # entry numbers may have moved (a new group block in the file)
+        self.fill_groups(keep=True)  # (and the group's members, by the new entry numbers)
+        if members != {e.id for e in self._shown if self.group_members is None or e.n in self.group_members}:
+            self.filter.changed(Gtk.FilterChange.DIFFERENT)  # the group shown gained or lost entries
+            self.update_count()
+        self.details.entries = [by_id.get(e.id, e) for e in self.details.entries]
+        self.mark_groups(self.selected())
+        self.update_banner()
+
     def _keep_scroll(self, adj: Gtk.Adjustment, top: float):
         """Scroll back to top while the list measures its new rows (GTK sets the height
         in steps, after the next frames), for half a second."""
