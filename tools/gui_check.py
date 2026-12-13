@@ -223,6 +223,16 @@ def steps(app, win):
     yield 300
     check("removed from the group shown", "Olund:PRL26" not in win.lib.static_group(g).keys
           and win.sorted.get_n_items() == n_in - 1)
+    # Delete in a static group: out of the group, no question, still in the library
+    win.select_keys(["Olund:PRL26"])
+    win.activate_action("win.add-to-group", GLib.Variant.new_string(g))
+    yield 300
+    win.select_keys(["Olund:PRL26"])
+    win.activate_action("win.delete", None)
+    yield 300
+    check("Delete in a static group only removes from it", win.get_visible_dialog() is None
+          and "Olund:PRL26" not in win.lib.static_group(g).keys and win.lib.entry("Olund:PRL26") is not None
+          and win.sorted.get_n_items() == n_in - 1)
     win.groups.select_row(win.groups.get_row_at_index(0))
     yield 300
     win.select_keys(["Olund:PRL26"])

@@ -689,6 +689,11 @@ def _delete(win):
     es = win.selected()
     if not es or win.details.dirty() or win.refuse_pending(es):
         return
+    if win.group[0] == "static":
+        # in a static group, as in BibDesk: Delete takes the entries out of the group
+        # (no question: Undo puts them back), and never deletes them from the library
+        _remove_from_group(win)
+        return
     files = [p for e in es for p in e.file_paths() if os.path.exists(p)]
     d = Adw.AlertDialog(heading=f"Delete {len(es)} entr{'y' if len(es) == 1 else 'ies'}?",
                         body=", ".join(e.key for e in es[:8]) + ("…" if len(es) > 8 else ""))
@@ -918,9 +923,10 @@ def _entry_menu(win) -> Gio.Menu:
         s.append(f"Remove from “{win.group[1].replace('_', '__')}”", "win.remove-from-group")
     s.append("New Group with Selection…", "win.new-group")
     m.append_section(None, s)
-    s = Gio.Menu()
-    s.append("Delete…", "win.delete")
-    m.append_section(None, s)
+    if win.group[0] != "static":  # in a static group, Delete removes from the group (above)
+        s = Gio.Menu()
+        s.append("Delete…", "win.delete")
+        m.append_section(None, s)
     return m
 
 

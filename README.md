@@ -94,7 +94,7 @@ Preferences › General › Default Library and Launch.
 | Ctrl+Shift+C / Ctrl+Alt+C | copy cite keys / BibTeX |
 | Ctrl+Shift+A | attach a file (or drop it on the side pane) |
 | Ctrl+Shift+K | AutoFile the linked files not filed yet |
-| Delete, Ctrl+Backspace (in the list), Ctrl+Delete | delete the selected entries (asks first) |
+| Delete, Ctrl+Backspace (in the list), Ctrl+Delete | delete the selected entries (asks first); in a static group, remove them from the group (nothing is deleted) |
 | Enter / double click | edit the entry in the side pane (on the file icon: open the linked files) |
 | Ctrl+Shift+O | open the entry's linked file (or its web link); double click on the preview also opens it |
 | F9 | show or hide the groups |
