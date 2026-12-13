@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from typing import Callable, List, Optional
 
-from gi.repository import Adw, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from .library import Entry, Library, LibraryError
 from .tex import fold
@@ -21,7 +21,8 @@ class GroupRow(Gtk.ListBoxRow):
         box = Gtk.Box(spacing=8 if not compact else 6, margin_start=6, margin_end=6, margin_top=m, margin_bottom=m)
         if compact:
             self.add_css_class("group-item")
-        box.append(Gtk.Image.new_from_icon_name(icon))
+        # the first icon the theme has (GNOME 49's has no tag icon)
+        box.append(Gtk.Image.new_from_gicon(Gio.ThemedIcon.new_from_names(icon.split("|"))))
         self.label = Gtk.Label(label=label, xalign=0, hexpand=True, ellipsize=3)
         box.append(self.label)
         self.count = Gtk.Label(xalign=1)
@@ -174,10 +175,16 @@ class Window(Adw.ApplicationWindow):
         menu.append_section(None, sec)
         self.header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
                                             tooltip_text="Main Menu", primary=True))
+        self.details_toggle = Gtk.ToggleButton(icon_name="sidebar-show-right-symbolic",
+                                               tooltip_text="Show Linked Files and Record (Shift+F9)",
+                                               active=bool(self.settings["show_details"]))
+        self.details_toggle.connect("notify::active", lambda b, *_: self.show_details(b.get_active()))
+        self.header.pack_end(self.details_toggle)
 
         # sidebar
         self.groups = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.groups.add_css_class("navigation-sidebar")
+        self.groups.add_css_class("groups-pane")
         self.groups.connect("row-selected", self.on_group_selected)
         self.groups.connect("row-activated", self.on_group_activated)
         sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=self.groups)
@@ -198,6 +205,12 @@ class Window(Adw.ApplicationWindow):
         self.selection.connect("selection-changed", lambda *_: self.on_selection())
         self.columns.set_model(self.selection)
         self.columns.connect("activate", lambda cv, pos: self.on_activate(pos))
+        # Delete and Ctrl+Backspace delete the selected entries, from the list only (in a
+        # text field they edit the text); Ctrl+Delete does it from anywhere
+        keys = Gtk.ShortcutController(scope=Gtk.ShortcutScope.LOCAL)
+        keys.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("Delete|KP_Delete|<Control>BackSpace"),
+                                       action=Gtk.NamedAction.new("win.delete")))
+        self.columns.add_controller(keys)
         self._cols = {}
         self._rank_cache: dict = {}
         self._live_cells, self._striping, self._stripe_after_paint = set(), False, False
@@ -217,9 +230,12 @@ class Window(Adw.ApplicationWindow):
 
         from .details import Details
         self.details = Details(self)
+        self.details.add_css_class("details-pane")
         self.paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, start_child=lsw, end_child=self.details,
                                resize_start_child=True, resize_end_child=False, shrink_end_child=False)
         self.paned.set_position(w.get("paned", 760))
+        self._paned_pos = w.get("paned", 760)  # where the divider goes when the pane comes back
+        self.details.set_visible(bool(self.settings["show_details"]))
         self.split.set_content(self.paned)
 
         self.count = Gtk.Label(xalign=0, margin_start=12, margin_top=4, margin_bottom=4)
@@ -237,6 +253,7 @@ class Window(Adw.ApplicationWindow):
         tv.add_bottom_bar(bottom)
 
         self._actions()
+        self.apply_appearance()
         self.connect("close-request", self.on_close)
         self.stack.set_visible_child_name("empty")
         self.update_recent()
@@ -257,6 +274,8 @@ class Window(Adw.ApplicationWindow):
             "show-library": (self.on_show_library, None),
             "preferences": (self.on_preferences, "<Ctrl>comma"),
             "toggle-sidebar": (lambda *_: self.split.set_show_sidebar(not self.split.get_show_sidebar()), "F9"),
+            "toggle-details": (lambda *_: self.details_toggle.set_active(not self.details_toggle.get_active()),
+                               "<Shift>F9"),
             "undo": (self.on_undo, None),
             "open-linked": (self.open_linked, "<Ctrl><Shift>o"),
         }
@@ -273,6 +292,27 @@ class Window(Adw.ApplicationWindow):
         # editing actions live in editing.py
         from .editing import install_actions
         install_actions(self)
+
+    def apply_appearance(self):
+        """Preferences › Appearance (the fonts are the app's CSS: see app.apply_appearance)."""
+        if self.settings["count_badges"]:
+            self.groups.add_css_class("badges")
+        else:
+            self.groups.remove_css_class("badges")
+
+    def show_details(self, show: bool):
+        """Show or hide the side pane (linked files and record); the list takes its room."""
+        if self.details.get_visible() == show:
+            return
+        if not show:
+            self._paned_pos = self.paned.get_position()
+        self.details.set_visible(show)
+        if show:
+            self.paned.set_position(self._paned_pos)
+        if self.details_toggle.get_active() != show:
+            self.details_toggle.set_active(show)
+        self.settings["show_details"] = show
+        self.settings.save()
 
     def update_recent(self):
         self.recent_menu.remove_all()
@@ -565,7 +605,7 @@ class Window(Adw.ApplicationWindow):
         if kws:
             section(KEYWORD, "KEYWORDS", len(kws))
             for k, n in sorted(kws.items(), key=lambda kv: fold(kv[0]).lower()):
-                r = GroupRow(KEYWORD, k, k, "tag-outline-symbolic")
+                r = GroupRow(KEYWORD, k, k, "tag-outline-symbolic|user-bookmarks-symbolic")
                 r.count.set_text(str(n))
                 add(r)
         sel = next((r for r in rows if (r.kind, r.name) == cur), None) if keep else None
@@ -736,7 +776,14 @@ class Window(Adw.ApplicationWindow):
 
     def _add_pdf_column(self):
         fac = Gtk.SignalListItemFactory()
-        fac.connect("setup", lambda f, li: li.set_child(Gtk.Image()))
+
+        def setup(f, li):
+            img = Gtk.Image(halign=Gtk.Align.CENTER, css_classes=["file-icon"])
+            click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
+            click.connect("pressed", self._file_icon_pressed, li)
+            img.add_controller(click)
+            li.set_child(img)
+        fac.connect("setup", setup)
 
         def bind(f, li):
             e = li.get_item().entry
@@ -747,7 +794,9 @@ class Window(Adw.ApplicationWindow):
                 img.set_tooltip_text(None)
             elif all(os.path.exists(p) for p in paths):
                 img.set_from_icon_name("x-office-document-symbolic")
-                img.set_tooltip_text("\n".join(os.path.basename(p) for p in paths))
+                img.set_tooltip_text("Double-click to open " + ("it" if len(paths) == 1 else f"all {len(paths)}")
+                                     + ":\n"
+                                     + "\n".join(os.path.basename(p) for p in paths))
             else:
                 img.set_from_icon_name("dialog-warning-symbolic")
                 img.set_tooltip_text("Linked file missing on this computer")
@@ -759,6 +808,22 @@ class Window(Adw.ApplicationWindow):
         col.set_sorter(self._rank_sorter(FILES))
         self.columns.append_column(col)
         return col
+
+    def _file_icon_pressed(self, click, n, x, y, li):
+        """A double-click on a row's file icon opens all its linked files, instead of the
+        record (a double-click anywhere else in the row); a single click only selects."""
+        if n != 2:
+            return
+        row = li.get_item()
+        if row is None or not row.entry.files:
+            return  # no file: the row's double-click, which edits
+        click.set_state(Gtk.EventSequenceState.CLAIMED)  # the row doesn't see this click
+        self._icon_opened = GLib.get_monotonic_time()
+        paths = [p for p in row.entry.file_paths() if os.path.exists(p)]
+        if not paths:
+            self.toast("The linked file is missing on this computer")
+        for p in paths:
+            self.open_path(p)
 
     def _column_actions(self):
         """One checkbox per column in the headers' context menu (as BibDesk's)."""
@@ -833,10 +898,27 @@ class Window(Adw.ApplicationWindow):
 
     def on_selection(self):
         if not self._quiet:
-            self.details.show(self.selected())
+            sel = self.selected()
+            self.details.show(sel)
+            self.mark_groups(sel)
+
+    def mark_groups(self, entries: List[Entry]):
+        """The static groups that hold one of the entries are highlighted, as in BibDesk."""
+        keys = {e.key.lower() for e in entries}
+        i = 0
+        while (r := self.groups.get_row_at_index(i)) is not None:
+            i += 1
+            if isinstance(r, GroupRow) and r.kind == STATIC:
+                g = self.lib.static_group(r.name) if keys and self.lib else None
+                if g is not None and any(k.lower() in keys for k in g.keys):
+                    r.add_css_class("holds-selection")
+                else:
+                    r.remove_css_class("holds-selection")
 
     def on_activate(self, pos: int):
         """Double-click or Enter: edit the entry in the side pane, as BibDesk does."""
+        if GLib.get_monotonic_time() - getattr(self, "_icon_opened", 0) < 500_000:
+            return  # the double-click was on the file icon: it opened the files
         e = self.sorted.get_item(pos).entry
         if self.refuse_pending([e]):
             return
@@ -926,7 +1008,8 @@ class Window(Adw.ApplicationWindow):
             d.present(self)
             return True
         self.settings["window"] = {"width": self.get_width(), "height": self.get_height(),
-                                   "maximized": self.is_maximized(), "paned": self.paned.get_position()}
+                                   "maximized": self.is_maximized(),
+                                   "paned": self.paned.get_position() if self.details.get_visible() else self._paned_pos}
         others = [w for w in self.app.get_windows() if w is not self and getattr(w, "lib", None)]
         if self.lib and others:  # the last window's library stays: closing it quits the app
             self.settings["session"] = [p for p in self.settings["session"] if p != self.lib.path]

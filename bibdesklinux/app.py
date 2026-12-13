@@ -38,7 +38,48 @@ columnview.data-table > listview > row.odd:not(:selected) { background-image: im
 .details-scroll:drop(active) { box-shadow: inset 0 0 0 2px @accent_color; }
 .entry-authors { font-size: 0.95em; }
 .pending-bar { background: alpha(@accent_bg_color, 0.18); padding: 6px 12px; }
+.badges .count { opacity: 1; font-size: 0.78em; font-weight: bold; padding: 0 7px; min-width: 8px;
+                 border-radius: 999px; color: white; background: mix(@window_bg_color, @window_fg_color, 0.5); }
+.badges > row:selected .count { background: @accent_bg_color; color: @accent_fg_color; }
+.navigation-sidebar > row.holds-selection:not(:selected) { background: alpha(@accent_bg_color, 0.16); }
+.navigation-sidebar > row.holds-selection:not(:selected) label { font-weight: bold; }
+.file-icon { -gtk-icon-size: 16px; }
 """
+
+
+def _font_css(desc: str, family_only: bool = False) -> str:
+    """A Pango font description as CSS declarations ("" when it is empty)."""
+    if not desc:
+        return ""
+    from gi.repository import Pango
+    d = Pango.FontDescription.from_string(desc)
+    fields = d.get_set_fields()
+    out = []
+    if d.get_family():
+        out.append('font-family: "%s";' % d.get_family().replace('"', ''))
+    if not family_only:
+        if fields & Pango.FontMask.SIZE and d.get_size():
+            out.append(f"font-size: {d.get_size() / Pango.SCALE:g}{'px' if d.get_size_is_absolute() else 'pt'};")
+        if fields & Pango.FontMask.WEIGHT:
+            out.append(f"font-weight: {int(d.get_weight())};")
+        if fields & Pango.FontMask.STYLE:
+            out.append("font-style: %s;" % {Pango.Style.ITALIC: "italic", Pango.Style.OBLIQUE: "oblique"}
+                       .get(d.get_style(), "normal"))
+    return " ".join(out)
+
+
+def appearance_css(s) -> str:
+    """Preferences › Appearance: the fonts chosen for the panes and for cite keys."""
+    rules = []
+    for key, selector in (("font_groups", ".groups-pane"), ("font_list", "columnview.data-table"),
+                          ("font_details", ".details-pane")):
+        decl = _font_css(s.get(key) or "")
+        if decl:
+            rules.append(f"{selector} {{ {decl} }}")
+    decl = _font_css(s.get("font_key") or "", family_only=True)
+    if decl:
+        rules.append(f".key-label {{ {decl} }}")
+    return "\n".join(rules)
 INACTIVITY = 30_000  # ms: a service started by D-Bus activation quits this long after its last call
 
 
@@ -79,6 +120,10 @@ class Application(Adw.Application):
         css.load_from_string(CSS)
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.appearance = Gtk.CssProvider()  # after the one above: its fonts win
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.appearance,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.apply_appearance()
         for name, cb, accel in (("quit", lambda *a: self.close_all(), "<Ctrl>q"),
                                 ("about", self.on_about, None),
                                 ("new-window", lambda *a: self.new_window(None), "<Ctrl><Shift>n")):
@@ -87,6 +132,13 @@ class Application(Adw.Application):
             self.add_action(act)
             if accel:
                 self.set_accels_for_action(f"app.{name}", [accel])
+
+    def apply_appearance(self):
+        """Fonts and group-count badges, as Preferences › Appearance says, in every window."""
+        self.appearance.load_from_string(appearance_css(self.settings))
+        for w in self.get_windows():
+            if hasattr(w, "apply_appearance"):
+                w.apply_appearance()
 
     def do_activate(self):
         for p in launch_paths(self.settings) or [None]:

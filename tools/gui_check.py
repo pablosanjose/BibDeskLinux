@@ -231,6 +231,120 @@ def steps(app, win):
     # download.pdf is not a real PDF: the preview says so instead of failing
     check("preview of the attached PDF", pv is not None and pv.path == str(filed))
 
+    # the static groups holding the selection are highlighted (Olund:PRL26 is in group g)
+    def group_row(name):
+        i = 0
+        while (r := win.groups.get_row_at_index(i)) is not None:
+            if getattr(r, "kind", None) == "static" and r.name == name:
+                return r
+            i += 1
+    held = {r.name for r in shown_rows("static") if r.has_css_class("holds-selection")}
+    check("groups of the selection highlighted", g in held
+          and held == set(win.lib.groups_of(win.lib.entry("Olund:PRL26"))))
+    win.selection.unselect_all()
+    yield 100
+    check("no highlight without a selection", not group_row(g).has_css_class("holds-selection"))
+    win.select_keys(["Olund:PRL26"])
+    yield 200
+
+    # group counts in badges, switched off and on from Appearance
+    check("count badges", win.groups.has_css_class("badges"))
+    app.settings["count_badges"] = False
+    app.apply_appearance()
+    check("count badges off", not win.groups.has_css_class("badges"))
+    app.settings["count_badges"] = True
+    app.apply_appearance()
+
+    # Delete and Ctrl+Backspace in the list ask to delete the selection
+    triggers = [s.get_trigger().to_string() for c in win.columns.observe_controllers()
+                if isinstance(c, Gtk.ShortcutController) for s in c]
+    check("Delete and Ctrl+Backspace on the list", any("Delete" in t and "<Control>BackSpace" in t for t in triggers))
+    win.activate_action("win.delete", None)
+    yield 300
+    dlg = win.get_visible_dialog()
+    check("delete asks first", dlg is not None and dlg.get_heading() == "Delete 1 entry?")
+    dlg.emit("response", "cancel")
+    dlg.force_close()
+    yield 200
+    check("not deleted on cancel", win.lib.entry("Olund:PRL26") is not None)
+
+    # a right click on the cite key or the reference copies it
+    from bibdesklinux.details import citation
+
+    def right_click(w):
+        for c in w.observe_controllers():
+            if isinstance(c, Gtk.GestureClick) and c.get_button() == 3:
+                c.emit("pressed", 1, 1.0, 1.0)
+                return True
+    got = []
+
+    def read_clip():
+        got.clear()
+        win.get_display().get_clipboard().read_text_async(None, lambda c, r: got.append(c.read_text_finish(r)))
+    check("right click on the cite key", right_click(win.details.heading))
+    read_clip()
+    yield 300
+    check("cite key copied", got == ["Olund:PRL26"])
+    head = next(w for w in walk(win.details) if isinstance(w, Gtk.Box) and w.get_tooltip_text()
+                and "copy the reference" in w.get_tooltip_text())
+    right_click(head)
+    read_clip()
+    yield 300
+    cit = citation(win.lib.entry("Olund:PRL26"))
+    check("reference copied", got == [cit] and cit == "Kári Ölund, J. Smith, A new paper on Möbius strips, "
+                                                       "Physical Review Letters (2026)")
+
+    # a double click on a row's file icon opens its files (here: recorded, not launched),
+    # and not the editor; a single click opens nothing
+    opened = []
+    real_open = win.open_path
+    win.open_path = opened.append
+
+    class FakeClick:
+        def set_state(self, state):
+            pass
+
+    class FakeItem:
+        def get_item(self):
+            return next(win.sorted.get_item(i) for i in range(win.sorted.get_n_items())
+                        if win.sorted.get_item(i).entry.key == "Olund:PRL26")
+    olund = next(i for i in range(win.sorted.get_n_items()) if win.sorted.get_item(i).entry.key == "Olund:PRL26")
+    win._file_icon_pressed(FakeClick(), 1, 0, 0, FakeItem())
+    yield 100
+    check("single click on the icon opens no file", opened == [])
+    win._file_icon_pressed(FakeClick(), 2, 0, 0, FakeItem())
+    win.columns.emit("activate", olund)  # in case the row saw the double click too
+    yield 300
+    check("double click on the icon opens the linked files", opened == [str(filed)])
+    check("double click on the icon opens no editor", win.details.editor is None)
+    yield 400
+    win.open_path = real_open
+
+    # the side pane hides (the list takes its room) and comes back to edit
+    win.activate_action("win.toggle-details", None)
+    yield 300
+    check("side pane hidden", not win.details.get_visible() and not app.settings["show_details"])
+    shot(win, "no-details")
+    win.activate_action("win.edit", None)
+    yield 300
+    check("editing shows the side pane", win.details.get_visible() and win.details_toggle.get_active()
+          and win.details.editor is not None)
+    win.details.editor.cancel()
+    yield 200
+
+    # Appearance: fonts for the panes and the cite keys
+    app.settings["font_list"] = "Serif Italic 14"
+    app.settings["font_key"] = "Serif"
+    app.apply_appearance()
+    css = app.appearance.to_string()
+    check("list font in CSS", "columnview.data-table" in css and "14pt" in css and "italic" in css)
+    check("cite key font in CSS", ".key-label" in css and "Serif" in css)
+    yield 300
+    shot(win, "fonts")
+    app.settings["font_list"] = app.settings["font_key"] = ""
+    app.apply_appearance()
+    check("fonts reset", app.appearance.to_string().strip() == "")
+
     # change the year, then AutoFile renames the file
     ch = win.lib.change()
     ch.set_text(e, "year", "2025")
@@ -384,6 +498,13 @@ def steps(app, win):
     yield 500
     shot(win, "prefs")
     dlg = win.get_visible_dialog()
+    from gi.repository import Adw
+    pages = [w for w in walk(dlg) if isinstance(w, Adw.PreferencesPage) and w.get_title()]  # (not the search's)
+    check("preferences in tabs", [p.get_title() for p in pages] == ["General", "Cite Key", "AutoFile", "Appearance"])
+    dlg.set_visible_page(pages[-1])
+    yield 300
+    shot(win, "prefs-appearance")
+    dlg.set_visible_page(pages[0])
     dlg.file_check.set_active(True)
     yield 100
     from bibdesklinux.settings import Settings, launch_paths

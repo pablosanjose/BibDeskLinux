@@ -6,9 +6,13 @@ clone. It does the everyday things, the way BibDesk does them, and it never chan
 way BibDesk wouldn't:
 
 - browse and search the library, by BibDesk's static and smart groups and by keyword (each
-  sidebar section folds); choose the list's columns by right-clicking a column header;
+  sidebar section folds); choose the list's columns by right-clicking a column header; the
+  static groups that hold the selected entries are highlighted;
 - a side pane as BibDesk's: title, authors and reference, then the entry's PDFs, previewed a page
-  at a time, and its web links; the record itself opens there, ready to edit, with a double click;
+  at a time, and its web links; the record itself opens there, ready to edit, with a double click.
+  A right click on the cite key or the reference copies it. The pane can be hidden (Shift+F9);
+  a double click on a row's file icon opens its linked files;
+- your own fonts for each pane and for cite keys (Preferences › Appearance);
 - edit entries: type, cite key, any field, keywords (as chips, with completion), static groups;
 - new entries, typed in or pasted as BibTeX; delete entries;
 - generate cite keys with BibDesk's format (`%a1:%c{Journal}0%y%u0` …);
@@ -66,7 +70,7 @@ any recent GNOME): `python3 -m bibdesklinux [library.bib]`.
 
 ## First use
 
-1. **Set the formats.** Preferences › Cite Keys and AutoFile: copy the format strings and clean
+1. **Set the formats.** Preferences › Cite Key and › AutoFile: copy the format strings and clean
    options from BibDesk › Settings on the Mac. The defaults are `%a1:%c{Journal}0%y%u0` and
    `%a1 %c{Journal}0 %Y%u0` with ASCII file names; the Example rows show what they give for the
    selected entry.
@@ -74,7 +78,7 @@ any recent GNOME): `python3 -m bibdesklinux [library.bib]`.
    the Mac and check the entries you changed.
 
 At launch the app reopens the libraries of the last session, or always the default library:
-Preferences › Default Library and Launch.
+Preferences › General › Default Library and Launch.
 
 ## Keyboard
 
@@ -89,10 +93,11 @@ Preferences › Default Library and Launch.
 | Ctrl+Shift+C / Ctrl+Alt+C | copy cite keys / BibTeX |
 | Ctrl+Shift+A | attach a file (or drop it on the side pane) |
 | Ctrl+Shift+K | AutoFile the linked files not filed yet |
-| Ctrl+Delete | delete the selected entries |
-| Enter / double click | edit the entry in the side pane |
+| Delete, Ctrl+Backspace (in the list), Ctrl+Delete | delete the selected entries (asks first) |
+| Enter / double click | edit the entry in the side pane (on the file icon: open the linked files) |
 | Ctrl+Shift+O | open the entry's linked file (or its web link); double click on the preview also opens it |
 | F9 | show or hide the groups |
+| Shift+F9 | show or hide the side pane (linked files and record) |
 
 ## Scripting (D-Bus)
 
@@ -157,7 +162,7 @@ out), the import is dropped.
 `NoSuchDocument`, `NoSuchPublication`, `NotWritable`, `Conflict`, `ImportFailed` (the network),
 `Failed` (anything else).
 
-**The default library** (Preferences › Default Library and Launch) is the `default_library` key
+**The default library** (Preferences › General › Default Library and Launch) is the `default_library` key
 of `settings.json`, where other programs find it:
 `~/.var/app/io.github.pablosanjose.BibDeskLinux/config/bibdesklinux/settings.json` for the
 Flatpak (`~/.config/bibdesklinux/settings.json` from the source tree).

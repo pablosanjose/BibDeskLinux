@@ -28,8 +28,9 @@ Python app that edits the `.bib` file the way BibDesk writes it.
   (through the interface only, not yet from the window).
 - **Tests, all on copies:** 65 unit tests (`python3 -m unittest discover -s tests`: the core, and
   the interface without D-Bus, with the digest's LINK script ported call for call);
-  `tools/gui_check.py` (58 checks driving the real window) passes on the host and inside the
-  Flatpak runtime; `tools/dbus_check.py` (35 checks through `busctl`, the app started by D-Bus
+  `tools/gui_check.py` (77 checks driving the real window) passes on the host and inside the
+  Flatpak runtime (its "entry added from the clipboard" step fails at times while another
+  window has the focus, unchanged code too: rerun with the desktop idle); `tools/dbus_check.py` (35 checks through `busctl`, the app started by D-Bus
   activation on a private bus, including a live arXiv import and the 30 s idle quit) passes for the
   source tree and for the installed Flatpak; `tools/check_library.py` (read-only, the only tool
   allowed on the real path) rewrites all 3,331 entries and the group block byte for byte.

@@ -1,4 +1,5 @@
-"""Preferences: BibDesk's cite key and AutoFile formats, and safety."""
+"""Preferences, one tab per section: General (launch, safety, defaults), BibDesk's cite key
+and AutoFile formats, and Appearance (fonts, group counts)."""
 from __future__ import annotations
 
 import os
@@ -19,9 +20,9 @@ class Preferences(Adw.PreferencesDialog):
     def __init__(self, win):
         super().__init__(title="Preferences", search_enabled=False)
         self.win, self.s = win, win.settings
-        page = Adw.PreferencesPage(title="BibDesk", icon_name="accessories-dictionary-symbolic")
-        self.add(page)
-        page.add(self._launch_group())
+        general = Adw.PreferencesPage(title="General", icon_name="preferences-system-symbolic")
+        general.add(self._launch_group())
+        page = Adw.PreferencesPage(title="Cite Key", icon_name="user-bookmarks-symbolic")
 
         g = Adw.PreferencesGroup(title="Cite Keys",
                                  description="Copy the format from BibDesk › Settings › Cite Key, so keys made "
@@ -39,6 +40,8 @@ class Preferences(Adw.PreferencesDialog):
         self.key_preview = Adw.ActionRow(title="Example", subtitle="", subtitle_selectable=True)
         g.add(self.key_preview)
         page.add(g)
+        cite_page = page
+        page = Adw.PreferencesPage(title="AutoFile", icon_name="folder-documents-symbolic")
 
         g = Adw.PreferencesGroup(title="AutoFile",
                                  description="Copy the format from BibDesk › Settings › AutoFile. Attached files "
@@ -66,6 +69,8 @@ class Preferences(Adw.PreferencesDialog):
         self.file_preview = Adw.ActionRow(title="Example", subtitle="", subtitle_selectable=True)
         g.add(self.file_preview)
         page.add(g)
+        file_page = page
+        page = general
 
         g = Adw.PreferencesGroup(title="Safety and Defaults")
         sw = Adw.SwitchRow(title="Wait for Syncthing",
@@ -83,7 +88,65 @@ class Preferences(Adw.PreferencesDialog):
                             subtitle=str(backups_dir()).replace(os.path.expanduser("~"), "~"),
                             subtitle_selectable=True))
         page.add(g)
+        for p in (general, cite_page, file_page, self._appearance_page()):
+            self.add(p)
         self._preview()
+
+    def _appearance_page(self) -> Adw.PreferencesPage:
+        page = Adw.PreferencesPage(title="Appearance", icon_name="preferences-desktop-font-symbolic")
+        g = Adw.PreferencesGroup(title="Fonts", description="Leave a font unset to follow the system's.")
+        for key, title, level in (("font_groups", "Groups (left pane)", Gtk.FontLevel.FONT),
+                                  ("font_list", "Entry list (centre)", Gtk.FontLevel.FONT),
+                                  ("font_details", "Linked files and record (right pane)", Gtk.FontLevel.FONT),
+                                  ("font_key", "Cite keys (font family)", Gtk.FontLevel.FAMILY)):
+            g.add(self._font_row(key, title, level))
+        page.add(g)
+        g = Adw.PreferencesGroup(title="Groups")
+        sw = Adw.SwitchRow(title="Counts in badges", subtitle="Show the number of entries of each group in a "
+                                                              "rounded badge, as BibDesk does",
+                           active=bool(self.s["count_badges"]))
+        sw.connect("notify::active", lambda r, *_: self._set("count_badges", r.get_active()))
+        g.add(sw)
+        page.add(g)
+        return page
+
+    def _font_row(self, key: str, title: str, level: Gtk.FontLevel) -> Adw.ActionRow:
+        from gi.repository import Pango
+        row = Adw.ActionRow(title=title)
+        button = Gtk.FontDialogButton(dialog=Gtk.FontDialog(title=title), level=level, valign=Gtk.Align.CENTER)
+        reset = Gtk.Button(icon_name="edit-undo-symbolic", tooltip_text="Use the system's font",
+                           valign=Gtk.Align.CENTER, css_classes=["flat"])
+
+        def show():
+            cur = self.s.get(key) or ""
+            if cur:
+                desc = cur
+            elif key == "font_key":
+                desc = "Monospace"
+            else:
+                desc = Gtk.Settings.get_default().get_property("gtk-font-name") or "Sans 11"
+            button.handler_block(hid)
+            button.set_font_desc(Pango.FontDescription.from_string(desc))
+            button.handler_unblock(hid)
+            row.set_subtitle("Custom" if cur else "System font" if key != "font_key" else "Monospace (default)")
+            reset.set_visible(bool(cur))
+
+        def chosen(b, *_):
+            d = b.get_font_desc()
+            if d is None:
+                return
+            self._set(key, d.get_family() or "" if level == Gtk.FontLevel.FAMILY else d.to_string())
+            show()
+
+        def cleared(*_):
+            self._set(key, "")
+            show()
+        hid = button.connect("notify::font-desc", chosen)
+        reset.connect("clicked", cleared)
+        row.add_suffix(reset)
+        row.add_suffix(button)
+        show()
+        return row
 
     def _launch_group(self) -> Adw.PreferencesGroup:
         """The default library, and Application Launch, as BibDesk's: open the default
@@ -166,6 +229,8 @@ class Preferences(Adw.PreferencesDialog):
                 return
         self.s[key] = value
         self.s.save()
+        if key.startswith("font_") or key == "count_badges":
+            self.win.app.apply_appearance()
         self._preview()
 
     def _preview(self):

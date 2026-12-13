@@ -32,6 +32,13 @@ DEFAULTS: Dict[str, Any] = {
     "window": {},
     "folded_sections": [],        # sidebar sections folded: "static", "smart", "keyword"
     "columns": {},                # entry list: {column title: shown}
+    "show_details": True,         # the side pane (linked files, record) shown
+    "count_badges": True,         # group counts in rounded badges, as BibDesk's
+    # Appearance: Pango font descriptions ("Inter 11"), "" for the system's font
+    "font_groups": "",
+    "font_list": "",
+    "font_details": "",
+    "font_key": "",               # a family only ("" : monospace)
 }
 
 

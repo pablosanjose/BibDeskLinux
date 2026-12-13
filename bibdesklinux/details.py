@@ -30,6 +30,19 @@ def reference(e: Entry) -> str:
     return s
 
 
+def citation(e: Entry) -> str:
+    """The entry as the pane shows it, as plain text: "A. Author, B. Author, Title,
+    Phys. Rev. B 112, 22343 (2021)"."""
+    import unicodedata
+    vol, pages = e.value("volume"), e.value("pages").replace("--", "–")
+    ref = " ".join(p for p in (e.container, vol) if p)
+    ref = ", ".join(p for p in (ref, pages) if p)
+    if e.year:
+        ref = f"{ref} ({e.year})" if ref else e.year
+    parts = [", ".join(p.display() for p in e.people), e.title, ref]
+    return unicodedata.normalize("NFC", ", ".join(p for p in parts if p))
+
+
 class Details(Gtk.Box):
     def __init__(self, win):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
@@ -40,6 +53,7 @@ class Details(Gtk.Box):
         bar = Gtk.Box(spacing=6, margin_start=12, margin_end=12, margin_top=6, margin_bottom=6)
         self.heading = Gtk.Label(xalign=0, hexpand=True, ellipsize=3)
         self.heading.add_css_class("key-label")
+        self._copy_on_right_click(self.heading, lambda e: e.key)
         bar.append(self.heading)
         self.attach_button = Gtk.Button(icon_name="mail-attachment-symbolic", action_name="win.attach-file",
                                         tooltip_text="Attach a file (Ctrl+Shift+A), or drop files on this pane")
@@ -79,6 +93,22 @@ class Details(Gtk.Box):
         tgt.connect("accept", accept)
         tgt.connect("drop", dropped)
         self.scroll.add_controller(tgt)
+
+    def _copy_on_right_click(self, widget: Gtk.Widget, text) -> None:
+        """A right click on the widget copies text(entry) of the entry shown (instead of
+        a label's own menu)."""
+        click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+
+        def pressed(g, n, x, y):
+            e = self.current()
+            if e is None or self.editor is not None:
+                return
+            g.set_state(Gtk.EventSequenceState.CLAIMED)
+            t = text(e)
+            self.win.get_display().get_clipboard().set(t)
+            self.win.toast("Copied " + (t if len(t) < 70 else t[:67] + "…"))
+        click.connect("pressed", pressed)
+        widget.add_controller(click)
 
     # state used by the window
     def dirty(self) -> bool:
@@ -135,6 +165,7 @@ class Details(Gtk.Box):
 
     def edit(self, entry: Optional[Entry], new_type: Optional[str] = None) -> None:
         from .editing import Editor
+        self.win.show_details(True)  # the editor is in the pane: bring it back if hidden
         self.editor = Editor(self.win, entry, new_type)
         self.heading.set_text("New entry" if entry is None else f"Editing {entry.key}")
         self.edit_button.set_sensitive(False)
@@ -164,6 +195,8 @@ class Details(Gtk.Box):
         ref = reference(e)
         if ref:
             head.append(_label(ref, "dim-label", markup=True))
+        head.set_tooltip_text("Right-click to copy the reference")
+        self._copy_on_right_click(head, citation)
         box.append(head)
         for f in e.files:
             p = f.path(lib.dir)
