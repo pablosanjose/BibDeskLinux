@@ -218,11 +218,20 @@ class Window(Adw.ApplicationWindow):
         self.columns.connect("realize", lambda w: w.get_frame_clock().connect("after-paint", self._on_after_paint))
         self.column_menu = Gio.Menu()
         shown = self.settings["columns"]
-        for title, get, key, expand, width, default in COLUMNS:
+        # the columns in the order, and at the widths, they were left in
+        order = [t for t in self.settings["column_order"] if any(c[0] == t for c in COLUMNS)]
+        widths = self.settings["column_widths"]
+        for title, get, key, expand, width, default in sorted(
+                COLUMNS, key=lambda c: order.index(c[0]) if c[0] in order else len(order)):
+            if title != FILES and isinstance(widths.get(title), int) and widths[title] > 0:
+                width = widths[title]
             col = self._add_pdf_column() if title == FILES else self._add_column(title, get, key, expand, width)
             col.set_visible(bool(shown.get(title, default)))
             col.set_header_menu(self.column_menu)  # right-click on a header: the columns to show
+            col.connect("notify::fixed-width", self._columns_moved)
             self._cols[title] = col
+        self._columns_save = 0
+        self.columns.get_columns().connect("items-changed", self._columns_moved)
         self.columns.get_sorter().connect("changed", lambda *_: self._apply_sort())
         self.columns.sort_by_column(self._cols["Added"], Gtk.SortType.DESCENDING)
         lsw = Gtk.ScrolledWindow(child=self.columns, vexpand=True, hexpand=True)
@@ -834,6 +843,23 @@ class Window(Adw.ApplicationWindow):
             a.connect("change-state", self.on_column_toggled, title)
             self.add_action(a)
             self.column_menu.append("Linked Files" if title == FILES else title, f"win.{name}")
+
+    def _columns_moved(self, *_):
+        """A column dragged to another place or resized: remembered (once the drag ends)."""
+        if self._columns_save:
+            GLib.source_remove(self._columns_save)
+        self._columns_save = GLib.timeout_add(500, self._save_columns)
+
+    def _save_columns(self):
+        self._columns_save = 0
+        cols = self.columns.get_columns()
+        title_of = {c: t for t, c in self._cols.items()}
+        order = [title_of[cols.get_item(i)] for i in range(cols.get_n_items()) if cols.get_item(i) in title_of]
+        self.settings["column_order"] = order
+        self.settings["column_widths"] = {t: c.get_fixed_width() for t, c in self._cols.items()
+                                          if t != FILES and c.get_fixed_width() > 0}
+        self.settings.save()
+        return False
 
     def on_column_toggled(self, action, value, title):
         show = value.get_boolean()

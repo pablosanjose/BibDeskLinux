@@ -491,6 +491,49 @@ def steps(app, win):
           or any("missing on this computer" in (getattr(w, "get_subtitle", lambda: "")() or "")
                  for w in walk(win.details)))
 
+    # the side pane shows the keywords as pills
+    win.select_keys(["Miao:26"])
+    yield 400
+    pills = [w.get_label() for w in walk(win.details) if isinstance(w, Gtk.Label) and w.has_css_class("keyword-chip")]
+    check("keywords as pills in the side pane", pills == win.lib.entry("Miao:26").keywords and pills)
+
+    # a keyword suggestion clicked: the focus stays in the keywords field, the pane doesn't jump
+    win.activate_action("win.edit", None)
+    yield 400
+    ed = win.details.editor
+    from gi.repository import Graphene
+    adj = win.details.scroll.get_vadjustment()
+    ok, pt = ed.kw_entry.compute_point(ed, Graphene.Point())
+    adj.set_value(max(0, pt.y + 40 - adj.get_page_size()))
+    yield 200
+    ed.kw_entry.grab_focus()
+    ed.kw_entry.set_text("Majo")
+    yield 200
+    b = ed.kw_suggest.get_first_child()
+    top = adj.get_value()
+    if b is not None:
+        b.grab_focus()  # as a click would, before the fix
+        b.emit("clicked")
+    yield 400
+    focus = win.get_focus()
+    check("keyword suggestion keeps the pane still", b is not None and focus is not None
+          and focus.is_ancestor(ed.kw_entry) and abs(adj.get_value() - top) < 2)
+    ed.cancel()
+    yield 200
+
+    # the columns' order and widths are remembered
+    win.columns.insert_column(0, win._cols["Year"])
+    win._cols["Title"].set_fixed_width(420)
+    yield 800
+    check("column order saved", app.settings["column_order"][0] == "Year")
+    check("column width saved", app.settings["column_widths"].get("Title") == 420)
+    from bibdesklinux.window import Window
+    w2 = Window(app, None)  # a new window: the same columns
+    first = w2.columns.get_columns().get_item(0)
+    check("column order and width restored", first is w2._cols["Year"]
+          and w2._cols["Title"].get_fixed_width() == 420)
+    w2.destroy()
+
     # preferences
     check("session remembered", app.settings["session"] == [str(LIB)])
     win.activate_action("win.preferences", None)

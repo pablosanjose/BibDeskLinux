@@ -199,6 +199,11 @@ class Details(Gtk.Box):
         head.set_tooltip_text("Right-click to copy the reference")
         self._copy_on_right_click(head, citation)
         box.append(head)
+        if e.keywords:
+            chips = Adw.WrapBox(child_spacing=6, line_spacing=6)
+            for k in e.keywords:
+                chips.append(Gtk.Label(label=k, css_classes=["chip", "keyword-chip"]))
+            box.append(chips)
         for f in e.files:
             p = f.path(lib.dir)
             ok = bool(p and os.path.exists(p))

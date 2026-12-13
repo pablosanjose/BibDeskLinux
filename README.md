@@ -6,9 +6,10 @@ clone. It does the everyday things, the way BibDesk does them, and it never chan
 way BibDesk wouldn't:
 
 - browse and search the library, by BibDesk's static and smart groups and by keyword (each
-  sidebar section folds); choose the list's columns by right-clicking a column header; the
+  sidebar section folds); choose the list's columns by right-clicking a column header (their
+  order and widths are remembered); the
   static groups that hold the selected entries are highlighted;
-- a side pane as BibDesk's: title, authors and reference, then the entry's PDFs, previewed a page
+- a side pane as BibDesk's: title, authors and reference, its keywords, then the entry's PDFs, previewed a page
   at a time, and its web links; the record itself opens there, ready to edit, with a double click.
   A right click on the cite key or the reference copies it. The pane can be hidden (Shift+F9);
   a double click on a row's file icon opens its linked files;

@@ -279,7 +279,9 @@ class Editor(Gtk.Box):
             box = Gtk.Box(spacing=2)
             box.add_css_class("chip")
             box.append(Gtk.Label(label=k))
-            x = Gtk.Button(icon_name="window-close-symbolic", tooltip_text=f"Remove {k}")
+            # (no focus on click: a focused button removed hands the focus to a widget
+            # further down, and the pane scrolls to it)
+            x = Gtk.Button(icon_name="window-close-symbolic", tooltip_text=f"Remove {k}", focus_on_click=False)
             x.add_css_class("flat")
             x.add_css_class("circular")
             x.connect("clicked", lambda b, k=k: self._kw_remove(k))
@@ -297,6 +299,13 @@ class Editor(Gtk.Box):
         self._fill_chips()
         self._on_kw_changed(self.kw_entry)
 
+    def _kw_pick(self, k: str):
+        """A suggestion clicked: added, and the focus back in the keywords field (not on a
+        widget further down, which the pane would scroll to)."""
+        self._kw_add(k)
+        self.kw_entry.set_text("")
+        self.kw_entry.grab_focus()
+
     def _on_kw_add(self, entry):
         self._kw_add(entry.get_text())
         entry.set_text("")
@@ -311,9 +320,9 @@ class Editor(Gtk.Box):
         hits = [k for k, _ in self._all_kw if k.lower() not in have and (fold(k).lower().startswith(t)
                                                                          or (len(t) > 2 and t in fold(k).lower()))]
         for k in hits[:12]:
-            b = Gtk.Button(label=k)
+            b = Gtk.Button(label=k, focus_on_click=False)
             b.add_css_class("pill")
-            b.connect("clicked", lambda b, k=k: (self._kw_add(k), self.kw_entry.set_text("")))
+            b.connect("clicked", lambda b, k=k: self._kw_pick(k))
             self.kw_suggest.append(b)
 
     # state
