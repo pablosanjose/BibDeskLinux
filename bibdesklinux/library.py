@@ -628,6 +628,7 @@ class Change:
         self.deleted: set = set()
         self.added: List[_Pending] = []
         self.static: Optional[List[groups.StaticGroup]] = None
+        self.smart: Optional[List[groups.SmartGroup]] = None
         self.file_ops: List[FileOp] = []
         self.trash_after: List[str] = []
         self.added_ids: List[Optional[str]] = []  # the id each added entry gets (None: a new one)
@@ -766,6 +767,35 @@ class Change:
         g = self._group(name)
         self.static_groups().remove(g)
 
+    # smart groups
+    def smart_groups(self) -> List[groups.SmartGroup]:
+        if self.smart is None:
+            self.smart = [groups.SmartGroup(g.name, g.conjunction, list(g.conditions)) for g in self.lib.smart]
+        return self.smart
+
+    def set_smart_group(self, old: Optional[str], g: groups.SmartGroup) -> None:
+        """A new smart group (old None), or the group named old replaced by g."""
+        g.name = g.name.strip()
+        if not g.name:
+            raise LibraryError("A group needs a name")
+        sg = self.smart_groups()
+        if g.name != old and any(x.name == g.name for x in sg):
+            raise LibraryError(f"There is already a smart group named {g.name}")
+        if old is None:
+            sg.append(g)
+            return
+        i = next((i for i, x in enumerate(sg) if x.name == old), None)
+        if i is None:
+            raise LibraryError(f"No smart group named {old}")
+        sg[i] = g
+
+    def delete_smart_group(self, name: str) -> None:
+        sg = self.smart_groups()
+        g = next((g for g in sg if g.name == name), None)
+        if g is None:
+            raise LibraryError(f"No smart group named {name}")
+        sg.remove(g)
+
     # files
     def copy_file(self, src: str, dst: str, move: bool) -> None:
         self.file_ops.append(FileOp(src, dst, move))
@@ -773,10 +803,37 @@ class Change:
     # writing
     def empty(self) -> bool:
         return not (self.changed or self.deleted or self.added or self.file_ops
-                    or (self.static is not None and self._static_changed()))
+                    or (self.static is not None and self._static_changed())
+                    or (self.smart is not None and self._smart_changed()))
 
     def _static_changed(self) -> bool:
         return [(g.name, g.keys) for g in self.static or []] != [(g.name, g.keys) for g in self.lib.static]
+
+    def _smart_changed(self) -> bool:
+        return [g.dictionary() for g in self.smart or []] != [g.dictionary() for g in self.lib.smart]
+
+    def _block_edit(self, kind: str, text: str, keep: bool) -> Optional[Edit]:
+        """The edit that writes a group block (or removes it, when not keep). A new block
+        goes where BibDesk puts it: static groups first, then smart, URL and script groups."""
+        lib = self.lib
+        nl = lib.snap.newline
+        text = text.replace("\n", nl) if nl != "\n" else text
+        block = next((b for b in lib.blocks if b.kind == kind), None)
+        if block is not None:
+            return Edit(block.n, text if keep else None)
+        if not keep:
+            return None
+        items = lib.snap.items
+        order = [groups.STATIC, groups.SMART, "URL", "Script"]
+        before = [b for b in lib.blocks if order.index(b.kind) < order.index(kind)]
+        after = [b for b in lib.blocks if order.index(b.kind) > order.index(kind)]
+        if before:
+            return Edit(None, nl + nl + text, pos=items[before[-1].n].end)
+        if after:
+            return Edit(None, text + nl + nl, pos=items[after[0].n].start)
+        if items:
+            return Edit(None, nl + nl + text, pos=items[-1].end)
+        return Edit(None, text + nl, pos=len(lib.snap.text))
 
     def edits(self) -> List[Edit]:
         lib = self.lib
@@ -786,20 +843,13 @@ class Change:
         edits += [Edit(n, None) for n in sorted(self.deleted)]
         edits += [Edit(None, bibfile.format_entry(p.type, p.key, p.fields, nl)) for p in self.added]
         if self.static is not None and self._static_changed():
-            block = next((b for b in lib.blocks if b.kind == groups.STATIC), None)
-            text = groups.static_block(self.static).replace("\n", nl) if nl != "\n" else \
-                groups.static_block(self.static)
-            if block is not None:
-                edits.append(Edit(block.n, text if self.static else None))
-            elif self.static:
-                later = [b for b in lib.blocks]
-                items = lib.snap.items
-                if later:
-                    edits.append(Edit(None, text + nl + nl, pos=items[later[0].n].start))
-                elif items:
-                    edits.append(Edit(None, nl + nl + text, pos=items[-1].end))
-                else:
-                    edits.append(Edit(None, text + nl, pos=len(lib.snap.text)))
+            ed = self._block_edit(groups.STATIC, groups.static_block(self.static), bool(self.static))
+            if ed is not None:
+                edits.append(ed)
+        if self.smart is not None and self._smart_changed():
+            ed = self._block_edit(groups.SMART, groups.smart_block(self.smart), bool(self.smart))
+            if ed is not None:
+                edits.append(ed)
         return edits
 
     def commit(self) -> None:

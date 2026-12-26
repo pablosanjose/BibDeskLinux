@@ -7,8 +7,8 @@
 
 Static groups list cite keys; smart groups are filters, evaluated here as
 BibDesk evaluates them (BDSKCondition). Static groups can be changed: the block
-is written with plistlib, which writes Apple's XML plists byte for byte. Smart,
-URL and script groups are only read. Group names escape %{}<>@ as %XX."""
+and smart group blocks are written with plistlib, which writes Apple's XML plists
+byte for byte. URL and script groups are only read. Group names escape %{}<>@ as %XX."""
 from __future__ import annotations
 
 import datetime as dt
@@ -86,6 +86,29 @@ PERSON_FIELDS = {"author", "editor"}
 STRING_COMPARISONS = {CONTAIN_GROUP: "is in group", NOT_CONTAIN_GROUP: "is not in group", CONTAIN: "contains",
                       NOT_CONTAIN: "does not contain", EQUAL: "is", NOT_EQUAL: "is not", START: "starts with",
                       END: "ends with", SMALLER: "is smaller than", LARGER: "is larger than"}
+ATTACHMENT_COMPARISONS = {COUNT_EQUAL: "count is", COUNT_NOT_EQUAL: "count is not",
+                          COUNT_LARGER: "count is larger than", COUNT_SMALLER: "count is smaller than",
+                          ATT_CONTAIN: "contains", ATT_NOT_CONTAIN: "does not contain", ATT_START: "starts with",
+                          ATT_END: "ends with"}
+DATE_COMPARISONS = {TODAY: "is today", YESTERDAY: "is yesterday", THIS_WEEK: "is this week",
+                    LAST_WEEK: "is last week", EXACTLY: "is exactly", IN_LAST: "is in the last",
+                    NOT_IN_LAST: "is not in the last", BETWEEN: "is between", DATE: "is", AFTER: "is after",
+                    BEFORE: "is before", IN_RANGE: "is in the range", THIS_SESSION: "is in this session"}
+PERIODS = {1: "days", 2: "weeks", 3: "months", 4: "years"}
+DATE_NUMBERS = {EXACTLY: 1, IN_LAST: 1, NOT_IN_LAST: 1, BETWEEN: 2}  # date comparisons that take numbers
+DATE_DATES = {DATE: 1, AFTER: 1, BEFORE: 1, IN_RANGE: 2}             # ... that take dates
+# BDSKCondition's defaults for a new condition or a key of another type
+DEFAULT_COMPARISON = {"string": CONTAIN, "date": TODAY, "attachment": COUNT_NOT_EQUAL}
+
+
+def key_type(key: str) -> str:
+    """BDSKKeyType, as far as the comparisons go: "date", "attachment" or "string"."""
+    low = key.lower()
+    return "date" if low in DATE_KEYS else "attachment" if low in ATTACHMENT_KEYS else "string"
+
+
+def comparisons(key: str) -> Dict[int, str]:
+    return {"date": DATE_COMPARISONS, "attachment": ATTACHMENT_COMPARISONS}.get(key_type(key), STRING_COMPARISONS)
 
 
 @dataclass
@@ -276,7 +299,24 @@ class Condition:
         return untex(raw).strip().lower() == want
 
     def describe(self) -> str:
-        return f"{self.key} {STRING_COMPARISONS.get(self.comparison, '?')} {self.value}"
+        c = comparisons(self.key).get(self.comparison, "?")
+        v = self.value
+        if key_type(self.key) == "date":
+            nums = v.split()
+            if self.comparison in DATE_NUMBERS and nums:
+                unit = PERIODS.get(_int(nums[-1]), "days")
+                v = (f"{nums[0]} and {nums[1]} {unit} ago" if self.comparison == BETWEEN and len(nums) > 2
+                     else f"{nums[0]} {unit}" + (" ago" if self.comparison == EXACTLY else ""))
+            elif self.comparison in DATE_DATES:
+                v = " to ".join(d.strip()[:10] for d in v.split(" to "))
+            else:
+                v = ""
+        return f"{self.key} {c} {v}".rstrip()
+
+    def dictionary(self) -> dict:
+        """BDSKCondition's dictionaryValue."""
+        return {"comparison": self.comparison, "key": self.key, "value": escape_name(self.value),
+                "version": "1"}
 
 
 def _int(s: str) -> int:
@@ -304,6 +344,11 @@ class SmartGroup:
         hits = (c.matches(item, now) for c in self.conditions)
         return any(hits) if self.conjunction == 1 else all(hits)
 
+    def dictionary(self) -> dict:
+        """BDSKSmartGroup's dictionaryValue."""
+        return {"conditions": [c.dictionary() for c in self.conditions], "conjunction": self.conjunction,
+                "group name": escape_name(self.name)}
+
 
 def read_smart(plist: str) -> List[SmartGroup]:
     out = []
@@ -314,3 +359,9 @@ def read_smart(plist: str) -> List[SmartGroup]:
             conds.append(Condition(key, int(c.get("comparison") or 0), unescape_name(str(c.get("value") or "")), c))
         out.append(SmartGroup(unescape_name(d.get("group name") or ""), int(d.get("conjunction") or 0), conds))
     return out
+
+
+def smart_block(groups: Sequence[SmartGroup]) -> str:
+    """The @comment item for smart groups, as BibDesk writes it."""
+    data = plistlib.dumps([g.dictionary() for g in groups], fmt=plistlib.FMT_XML, sort_keys=True).decode("utf-8")
+    return "@comment{BibDesk Smart Groups{\n" + data + "}}"

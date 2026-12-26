@@ -64,7 +64,12 @@ class Details(Gtk.Box):
                                       action_name="win.edit")
         bar.append(self.edit_button)
         self.bar = bar
-        self.append(bar)
+        # the top row: the entry's key and buttons, or the editor's Cancel and Save
+        self.top = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.top.add_named(bar, "view")
+        self.edit_bar = Gtk.Box(margin_start=12, margin_end=12, margin_top=6, margin_bottom=6)
+        self.top.add_named(self.edit_bar, "edit")
+        self.append(self.top)
         self.append(Gtk.Separator())
         self.scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.scroll.add_css_class("details-scroll")
@@ -136,6 +141,7 @@ class Details(Gtk.Box):
                 self.editor = None
         self.entries = entries
         self._focus_out()
+        self._edit_bar(None)
         if len(entries) != 1:
             self.heading.set_text("" if not entries else f"{len(entries)} entries selected")
             self.heading.set_tooltip_text(None)
@@ -161,18 +167,25 @@ class Details(Gtk.Box):
         """Move the focus to the list before the pane's content is replaced (else GTK
         hands it to the first label of the new content, which then shows selected)."""
         f = self.win.get_focus()
-        if f is None or f.is_ancestor(self.scroll) or f.is_ancestor(self.bar):
+        if f is None or f.is_ancestor(self.scroll) or f.is_ancestor(self.top):
             self.win.columns.grab_focus()
 
     def edit(self, entry: Optional[Entry], new_type: Optional[str] = None) -> None:
         from .editing import Editor
         self.win.show_details(True)  # the editor is in the pane: bring it back if hidden
         self.editor = Editor(self.win, entry, new_type)
-        self.heading.set_text("New entry" if entry is None else f"Editing {entry.key}")
-        self.edit_button.set_sensitive(False)
-        self.attach_button.set_visible(False)
         self.scroll.set_child(self.editor)
+        self._edit_bar(self.editor.bar)
         self.editor.focus_first()
+
+    def _edit_bar(self, bar: Optional[Gtk.Widget]) -> None:
+        """Show the editor's buttons in the top row (bar), or the entry's (None)."""
+        while (w := self.edit_bar.get_first_child()) is not None:
+            self.edit_bar.remove(w)
+        if bar is not None:
+            bar.set_hexpand(True)
+            self.edit_bar.append(bar)
+        self.top.set_visible_child_name("edit" if bar is not None else "view")
 
     def end_edit(self, keys: Optional[List[str]] = None) -> None:
         self.editor = None

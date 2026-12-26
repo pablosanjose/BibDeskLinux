@@ -21,6 +21,8 @@ way BibDesk wouldn't:
   folder, linked so BibDesk finds them; re-file, open, show, unlink;
 - static groups: add to them (drag entries onto a group, or the context menu), remove, create,
   rename, delete;
+- smart groups: create (the + under the groups, or the context menu), edit (double-click or the
+  context menu) and delete, with BibDesk's conditions;
 - undo the last changes;
 - be driven by other programs over D-Bus, as BibDesk by AppleScript (see Scripting below).
 
@@ -189,7 +191,7 @@ private bus (never the desktop's), starting the app by D-Bus activation.
 
 ## Not done (yet)
 
-Smart groups are shown but not edited; no import by DOI or arXiv id from the window (only
+No import by DOI or arXiv id from the window (only
 through Scripting); no file bookmarks for macOS
 (BibDesk makes them); libraries must be UTF-8 (BibDesk's default).
 

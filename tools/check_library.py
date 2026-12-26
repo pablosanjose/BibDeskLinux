@@ -4,7 +4,7 @@
 
 * every entry, written back the way this app writes entries, is byte for byte
   what BibDesk wrote;
-* the static group block, written back, is byte for byte BibDesk's;
+* the static and smart group blocks, written back, are byte for byte BibDesk's;
 * the smart groups evaluate;
 * (--formats) the cite keys and PDF names the formats give, compared with the
   ones BibDesk made (entries whose key or file has the format's shape)."""
@@ -36,6 +36,10 @@ def main(path: str, check_formats: bool) -> int:
     if blk:
         same = groups.static_block(lib.static) == lib.snap.items[blk.n].text(lib.snap.text)
         print("static group block rewritten byte for byte:", same)
+    blk = next((b for b in lib.blocks if b.kind == groups.SMART), None)
+    if blk:
+        same = groups.smart_block(lib.smart) == lib.snap.items[blk.n].text(lib.snap.text)
+        print("smart group block rewritten byte for byte:", same)
     for g in lib.smart:
         print(f"smart group {g.name!r}: {len(lib.in_smart(g))} entries "
               f"({'; '.join(c.describe() for c in g.conditions)})")

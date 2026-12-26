@@ -124,7 +124,7 @@ class Base(unittest.TestCase):
         for it in a:
             if it.kind == "entry" and it.key in changed_keys:
                 continue
-            if allow_groups and it.kind == "comment" and "Static Groups" in it.text(before):
+            if allow_groups and it.kind == "comment" and groups.block_kind(it.text(before)):
                 continue
             self.assertIn(it.text(before), b, f"item changed: {it.text(before)[:60]}")
         self.assertEqual(before[:a[0].start], after[:bibfile.parse(after)[0].start])
@@ -282,6 +282,48 @@ class TestChange(Base):
         t = self.text()
         self.assertLess(t.index("Static Groups"), t.index("Smart Groups"))
         self.assertEqual(self.lib.static[0].keys, ["Miao:26"])
+
+    def test_smart_groups_change(self):
+        before = self.text()
+        self.assertEqual(groups.smart_block(self.lib.smart), SMART)  # BibDesk's block, written back
+        ch = self.lib.change()
+        ch.set_smart_group(None, groups.SmartGroup("Recent {new}", 1, [
+            groups.Condition("Date-Added", groups.IN_LAST, "2 2"),
+            groups.Condition("Title", groups.CONTAIN, "50% <b>")]))
+        ch.commit()
+        after = self.text()
+        self.assert_only(before, after, allow_groups=True)
+        self.assertIn(STATIC, after)
+        self.assertEqual([g.name for g in self.lib.smart], ["rhombohedral", "Recent {new}"])
+        g = self.lib.smart[1]
+        self.assertEqual((g.conjunction, [(c.key, c.comparison, c.value) for c in g.conditions]),
+                         (1, [("Date-Added", groups.IN_LAST, "2 2"), ("Title", groups.CONTAIN, "50% <b>")]))
+        self.assertIn("<string>Recent %7Bnew%7D</string>", after)
+        self.assertIn("<string>50%25 %3Cb%3E</string>", after)
+        # a name taken is refused; editing replaces the group in its place
+        ch = self.lib.change()
+        with self.assertRaises(LibraryError):
+            ch.set_smart_group(None, groups.SmartGroup("rhombohedral", 0, []))
+        ch.set_smart_group("rhombohedral", groups.SmartGroup("Rhombo", 0, [
+            groups.Condition("Keywords", groups.CONTAIN_GROUP, "rhombohedral")]))
+        ch.commit()
+        self.assertEqual([g.name for g in self.lib.smart], ["Rhombo", "Recent {new}"])
+        # all smart groups deleted: the block goes, the static one stays
+        ch = self.lib.change()
+        ch.delete_smart_group("Rhombo")
+        ch.delete_smart_group("Recent {new}")
+        ch.commit()
+        self.assertNotIn("Smart Groups", self.text())
+        self.assertIn(STATIC, self.text())
+        # a first smart group: after the static block, as BibDesk writes them
+        ch = self.lib.change()
+        ch.set_smart_group(None, groups.SmartGroup("PDFs", 0, [groups.Condition("Local File", 2, "0")]))
+        ch.commit()
+        t = self.text()
+        self.assertLess(t.index("Static Groups"), t.index("Smart Groups"))
+        self.assertIn(STATIC + "\n\n@comment{BibDesk Smart Groups{", t)
+        self.assertEqual(len(self.lib.in_smart(self.lib.smart[0])),
+                         sum(1 for e in self.lib.entries if e.files))
 
     def test_refused_when_file_changed(self):
         ch = self.lib.change()

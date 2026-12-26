@@ -159,6 +159,7 @@ class Window(Adw.ApplicationWindow):
         sec.append("New Entry from BibTeX…", "win.paste-bibtex")
         sec.append("New Entries from Clipboard", "win.add-from-clipboard")
         sec.append("New Static Group…", "win.new-group")
+        sec.append("New Smart Group…", "win.new-smart-group")
         sec.append("Undo Last Change", "win.undo")
         menu.append_section(None, sec)
         sec = Gio.Menu()
@@ -187,8 +188,21 @@ class Window(Adw.ApplicationWindow):
         self.groups.add_css_class("groups-pane")
         self.groups.connect("row-selected", self.on_group_selected)
         self.groups.connect("row-activated", self.on_group_activated)
-        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=self.groups)
-        self.split.set_sidebar(sw)
+        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=self.groups, vexpand=True)
+        # under the groups, as in BibDesk: a + button to make a static or a smart group
+        gmenu = Gio.Menu()
+        gmenu.append("New Static Group…", "win.new-group")
+        gmenu.append("New Smart Group…", "win.new-smart-group")
+        self.new_group_button = Gtk.MenuButton(icon_name="list-add-symbolic", menu_model=gmenu,
+                                               tooltip_text="New Group", direction=Gtk.ArrowType.UP)
+        self.new_group_button.add_css_class("flat")
+        gbar = Gtk.Box(margin_start=6, margin_end=6, margin_top=3, margin_bottom=3)
+        gbar.append(self.new_group_button)
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        side.append(sw)
+        side.append(Gtk.Separator())
+        side.append(gbar)
+        self.split.set_sidebar(side)
 
         # entries
         self.store = Gio.ListStore(item_type=Row)

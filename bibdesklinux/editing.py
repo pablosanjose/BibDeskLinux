@@ -136,17 +136,20 @@ class Editor(Gtk.Box):
         new_groups = {win.group[1]} if (not e and win.group[0] == "static") else set()
         self.fields: Dict[str, _Text] = {}
 
-        # buttons
+        # buttons: the pane shows them in its top row, which does not scroll
         bar = Gtk.Box(spacing=8)
         cancel = Gtk.Button(label="Cancel", tooltip_text="Discard the changes (Escape)")
         cancel.connect("clicked", lambda *_: self.cancel())
         save = Gtk.Button(label="Save", tooltip_text="Write the entry to the library (Ctrl+S)")
         save.add_css_class("suggested-action")
         save.connect("clicked", lambda *_: self.save())
+        title = Gtk.Label(label="New entry" if e is None else e.key, hexpand=True, ellipsize=3,
+                          tooltip_text="New entry" if e is None else f"Editing {e.key}")
+        title.add_css_class("key-label")
         bar.append(cancel)
-        bar.append(Gtk.Box(hexpand=True))
+        bar.append(title)
         bar.append(save)
-        self.append(bar)
+        self.bar = bar
 
         # type and key
         top = Adw.PreferencesGroup()
@@ -595,6 +598,9 @@ def install_actions(win):
     act("remove-from-group", need_lib(lambda: _remove_from_group(win)))
     act("rename-group", need_lib(lambda p: _rename_group(win, p.get_string())), param="s")
     act("delete-group", need_lib(lambda p: _delete_group(win, p.get_string())), param="s")
+    act("new-smart-group", need_lib(lambda: _edit_smart_group(win, None)))
+    act("edit-smart-group", need_lib(lambda p: _edit_smart_group(win, p.get_string())), param="s")
+    act("delete-smart-group", need_lib(lambda p: _delete_group(win, p.get_string(), smart=True)), param="s")
     act("attach-file", need_lib(lambda: _attach_dialog(win)), "<Ctrl><Shift>a")
     act("autofile", need_lib(lambda: _autofile_selected(win)), "<Ctrl><Shift>k")
     _list_menu(win)
@@ -872,8 +878,33 @@ def _rename_group(win, old: str):
     _ask_name(win, "Rename Group", old, "Rename", done)
 
 
-def _delete_group(win, name: str):
-    d = Adw.AlertDialog(heading=f"Delete the group {name}?", body="Its entries stay in the library.")
+def _edit_smart_group(win, name: Optional[str]):
+    """The smart group editor, for a new group (name None) or the group named."""
+    from .smartgroup import SmartGroupDialog
+    g = None
+    if name is not None:
+        g = next((g for g in win.lib.smart if g.name == name), None)
+        if g is None:
+            return
+
+    def done(old, new) -> bool:
+        def build():
+            ch = win.lib.change()
+            ch.set_smart_group(old, new)
+            return ch
+        if not commit(win, build):
+            return False
+        if old is None or win.group == ("smart", old):
+            win.group = ("smart", new.name)  # the new group shown, or the one edited kept shown
+        win.refresh(win.selected_keys())
+        win.toast(f"New smart group {new.name}" if old is None else f"Saved {new.name}")
+        return True
+    SmartGroupDialog(win, g, done).present(win)
+
+
+def _delete_group(win, name: str, smart: bool = False):
+    d = Adw.AlertDialog(heading=f"Delete the {'smart ' if smart else ''}group {name}?",
+                        body="Its entries stay in the library.")
     d.add_response("cancel", "Cancel")
     d.add_response("delete", "Delete")
     d.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -884,7 +915,10 @@ def _delete_group(win, name: str):
 
         def build():
             ch = win.lib.change()
-            ch.delete_group(name)
+            if smart:
+                ch.delete_smart_group(name)
+            else:
+                ch.delete_group(name)
             return ch
         if commit(win, build):
             win.refresh()
@@ -1010,15 +1044,34 @@ def _group_menu(win):
     def pressed(g, n, x, y):
         row = win.groups.get_row_at_y(int(y))
         m = Gio.Menu()
-        if row is not None and getattr(row, "kind", "") == "static":
-            for label, action in (("Rename…", "win.rename-group"), ("Delete Group…", "win.delete-group")):
+        kind = getattr(row, "kind", "") if row is not None else ""
+        items = {"static": (("Rename…", "win.rename-group"), ("Delete Group…", "win.delete-group")),
+                 "smart": (("Edit Smart Group…", "win.edit-smart-group"),
+                           ("Delete Group…", "win.delete-smart-group"))}.get(kind, ())
+        if items:
+            sec = Gio.Menu()
+            for label, action in items:
                 item = Gio.MenuItem.new(label, None)
                 item.set_action_and_target_value(action, GLib.Variant.new_string(row.name))
-                m.append_item(item)
-        m.append("New Static Group…", "win.new-group")
+                sec.append_item(item)
+            m.append_section(None, sec)
+        sec = Gio.Menu()
+        sec.append("New Static Group…", "win.new-group")
+        sec.append("New Smart Group…", "win.new-smart-group")
+        m.append_section(None, sec)
         _popup(win.groups, m, x, y)
     click.connect("pressed", pressed)
     win.groups.add_controller(click)
+
+    # a double click on a smart group edits it, as in BibDesk
+    dbl = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
+
+    def double(g, n, x, y):
+        row = win.groups.get_row_at_y(int(y))
+        if n == 2 and row is not None and getattr(row, "kind", "") == "smart":
+            win.activate_action("win.edit-smart-group", GLib.Variant.new_string(row.name))
+    dbl.connect("pressed", double)
+    win.groups.add_controller(dbl)
 
 
 # ---------------------------------------------------------------- files (filing.py)

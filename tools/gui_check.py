@@ -59,7 +59,7 @@ def steps(app, win):
         for it in items0:
             if it.kind == "entry" and it.key in keys:
                 continue
-            if groups and it.kind == "comment" and "Static Groups" in it.text(before):
+            if groups and it.kind == "comment" and "Groups{" in it.text(before)[:40]:
                 continue
             if it.text(before) not in a:
                 return False
@@ -576,9 +576,71 @@ def steps(app, win):
         c = c.get_next_sibling()
     check("keywords above the fields", kids.index(ed.kw_entry.get_ancestor(Adw.PreferencesGroup))
           < kids.index(ed.group))
+    check("Save and Cancel in the pane's top row, out of the scrolled part",
+          ed.bar.is_ancestor(win.details.top) and not ed.bar.is_ancestor(win.details.scroll)
+          and win.details.top.get_visible_child_name() == "edit")
+    win.details.scroll.get_vadjustment().set_value(10000)
+    yield 200
+    shot(win, "editor-scrolled")
     ed.kw_entry.set_text("")
     ed.cancel()
     yield 200
+    check("the entry's row back after editing", win.details.top.get_visible_child_name() == "view")
+
+    # a smart group, made from the + button under the groups, edited and deleted
+    m = win.new_group_button.get_menu_model()
+    check("+ under the groups offers both kinds",
+          [m.get_item_attribute_value(i, "action", None).get_string() for i in range(m.get_n_items())]
+          == ["win.new-group", "win.new-smart-group"])
+    smart0 = LIB.read_text("utf-8")
+    win.activate_action("win.new-smart-group", None)
+    yield 400
+    dlg = win.get_visible_dialog()
+    check("smart group dialog", dlg is not None and dlg.get_title() == "New Smart Group")
+    shot(win, "smart-new")
+    dlg.name_row.set_text("Linux smart")
+    row = dlg.conditions()[0]
+    row.key.set_selected(row.keys.index("Title"))
+    row.entries[0].set_text("Andreev")
+    dlg.add_condition(after=row)
+    row2 = dlg.conditions()[1]
+    row2.key.set_selected(row2.keys.index("Date-Added"))
+    from bibdesklinux import groups as G
+    row2.comparison.set_selected(row2.comps.index(G.IN_LAST))
+    row2.spins[0].set_value(3)
+    row2.period.set_selected(2)  # months
+    dlg.conjunction.set_selected(1)
+    yield 200
+    shot(win, "smart-filled")
+    dlg.on_save()
+    yield 400
+    g = next((g for g in win.lib.smart if g.name == "Linux smart"), None)
+    check("smart group written", g is not None and g.conjunction == 1
+          and [(c.key, c.comparison, c.value) for c in g.conditions]
+          == [("Title", G.CONTAIN, "Andreev"), ("Date-Added", G.IN_LAST, "3 3")])
+    check("new smart group shown", win.group == ("smart", "Linux smart") and win.get_visible_dialog() is None)
+    now = LIB.read_text("utf-8")
+    kept = {i.text(now) for i in bibfile.parse(now)}
+    check("smart group: nothing else changed", all(i.text(smart0) in kept for i in bibfile.parse(smart0)
+                                                   if "Smart Groups{" not in i.text(smart0)[:40]))
+    win.activate_action("win.edit-smart-group", GLib.Variant.new_string("Linux smart"))
+    yield 400
+    dlg = win.get_visible_dialog()
+    check("edit dialog filled", dlg is not None and dlg.name_row.get_text() == "Linux smart"
+          and len(dlg.conditions()) == 2 and dlg.conditions()[1].spins[0].get_value() == 3)
+    dlg.name_row.set_text("Linux smarter")
+    dlg.remove_condition(dlg.conditions()[1])
+    dlg.on_save()
+    yield 400
+    check("smart group edited", [g.name for g in win.lib.smart][-1] == "Linux smarter"
+          and len(win.lib.smart[-1].conditions) == 1 and win.group == ("smart", "Linux smarter"))
+    win.activate_action("win.delete-smart-group", GLib.Variant.new_string("Linux smarter"))
+    yield 300
+    dlg = win.get_visible_dialog()
+    dlg.emit("response", "delete")
+    dlg.force_close()
+    yield 300
+    check("smart group deleted, the file as before", LIB.read_text("utf-8") == smart0)
 
     # the columns' order and widths are remembered
     win.columns.insert_column(0, win._cols["Year"])
