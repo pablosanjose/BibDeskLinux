@@ -139,6 +139,7 @@ class Window(Adw.ApplicationWindow):
         self.header = Adw.HeaderBar()
         tv.add_top_bar(self.header)
         self.banner = Adw.Banner(revealed=False)
+        self._unreadable: Optional[str] = None  # why the library's file can't be read now (deleted, damaged)
         tv.add_top_bar(self.banner)
         tv.add_top_bar(self._pending_bar())
         self.stack.add_named(tv, "library")
@@ -406,6 +407,7 @@ class Window(Adw.ApplicationWindow):
                 return
         old = self.lib.path if self.lib else None
         self.lib = lib
+        self._unreadable = None
         from .scripting import Document
         self.doc = Document(lib, self._doc_changed)
         self.settings.add_recent(lib.path)
@@ -457,6 +459,9 @@ class Window(Adw.ApplicationWindow):
         try:
             if self.lib and self.lib.changed_on_disk():
                 self.reload()
+            elif self._unreadable:  # the file is back, as it was
+                self._unreadable = None
+                self.update_banner()
         except Exception:
             import traceback
             traceback.print_exc()
@@ -474,8 +479,14 @@ class Window(Adw.ApplicationWindow):
         try:
             self.lib.reload()
         except LibraryError as e:
-            self.error("The library could not be reloaded", str(e))
+            # in the banner, not a dialog: the watch tries again every 2 s, and its
+            # dialogs would pile up over the window, which then can't be closed
+            self._unreadable = str(e)
+            self.update_banner()
+            if force:
+                self.error("The library could not be reloaded", str(e))
             return
+        self._unreadable = None
         self.refresh()  # selection (by id), scroll position and group kept
         self.toast("The library changed on disk and was reloaded" if not force else "Reloaded")
 
@@ -605,7 +616,10 @@ class Window(Adw.ApplicationWindow):
         why = None
         if self.lib:
             why = self.lib.blocked() if self.settings.get("check_syncthing", True) else None
-        if why:
+        if self._unreadable:
+            self.banner.set_title(f"{self._unreadable}. The entries shown are the last ones read.")
+            self.banner.set_revealed(True)
+        elif why:
             self.banner.set_title(why[0].upper() + why[1:] + ". Changes are not saved until then.")
             self.banner.set_revealed(True)
         else:

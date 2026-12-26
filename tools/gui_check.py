@@ -461,6 +461,26 @@ def steps(app, win):
     check("reloaded", "reload test" in win.lib.entry("Yu:26").text("annote"))
     check("reload keeps the selection", [e.id for e in win.selected()] == [far.id])
     check("reload keeps the scroll position", top > 0 and abs(win.list_scroll.get_vadjustment().get_value() - top) < 2)
+
+    # the file gone for a while: said once in the banner, no dialogs piling up every 2 s
+    away = LIB.with_name("biblio.away")
+    os.replace(LIB, away)
+    yield 5000
+    check("library gone: in the banner, no dialog", win.get_visible_dialog() is None
+          and win.banner.get_revealed() and "could not be read" in win.banner.get_title())
+    check("library gone: its entries still shown", win.sorted.get_n_items() == n)
+    shot(win, "library-gone")
+    win.reload(force=True)  # asked for (Ctrl+R): one dialog
+    yield 2500
+    dlg = win.get_visible_dialog()
+    check("library gone: Reload says so", dlg is not None)
+    dlg.force_close()
+    yield 300
+    check("library gone: that dialog only", win.get_visible_dialog() is None)
+    os.replace(away, LIB)
+    yield 2500
+    check("library back: the banner goes", "could not be read" not in win.banner.get_title()
+          or not win.banner.get_revealed())
     win.select_keys(["Miao:26"])
     yield 300
 

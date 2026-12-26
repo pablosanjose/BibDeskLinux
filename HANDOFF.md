@@ -1,4 +1,4 @@
-# Handoff: BibDesk Linux (state as of 2026-12-13, evening)
+# Handoff: BibDesk Linux (state as of 2026-12-26)
 
 For whoever picks this up next, a developer or a Claude session. `README.md` describes the
 features and how to install; `CLAUDE.md` gives the safety rules (read them first); `PLAN.md` holds
@@ -28,12 +28,17 @@ Python app that edits the `.bib` file the way BibDesk writes it.
   (through the interface only, not yet from the window).
 - **Tests, all on copies:** 66 unit tests (`python3 -m unittest discover -s tests`: the core, and
   the interface without D-Bus, with the digest's LINK script ported call for call);
-  `tools/gui_check.py` (97 checks driving the real window) passes on the host and inside the
-  Flatpak runtime (its "entry added from the clipboard" step fails at times while another
-  window has the focus, unchanged code too: rerun with the desktop idle); `tools/dbus_check.py` (35 checks through `busctl`, the app started by D-Bus
-  activation on a private bus, including a live arXiv import and the 30 s idle quit) passes for the
-  source tree and for the installed Flatpak; `tools/check_library.py` (read-only, the only tool
-  allowed on the real path) rewrites all 3,331 entries and the group block byte for byte.
+  `tools/gui_check.py` (102 checks driving the real window), on the host and inside the Flatpak
+  runtime. Run it with the desktop idle: with another window in use, "entry added from the
+  clipboard" fails (Wayland gives the clipboard only to the focused window) and ends the run
+  early, for lack of that entry; "reload keeps the scroll position" and "abstract at its size at
+  once" fail now and then too, and did before the smart group editor (cause not looked into).
+  Last full pass: 97/97 on the host on 2026-12-26, before the five "library gone/back" checks.
+  Those pass on both, in runs that had the failures above;
+  `tools/dbus_check.py` (35 checks through `busctl`, the app started by D-Bus
+  activation on a private bus, including a live arXiv import and the 30 s idle quit) passed for the
+  source tree and for the installed Flatpak on 2026-12-13 (not rerun since); `tools/check_library.py` (read-only, the only tool
+  allowed on the real path) rewrites all 3,338 entries and the static and smart group blocks byte for byte.
 - **Installed** on Pablo's Bazzite desktop as a user Flatpak (`io.github.pablosanjose.BibDeskLinux`,
   from the local user remote `bibdesklinux-local`, built by `flatpak/build.sh` without the SDK or
   flatpak-builder). Rebuild with `flatpak/build.sh`. **An instance started before the 0.2.0 install
@@ -129,6 +134,11 @@ What the digest should know besides:
 
 ## Things learned the hard way
 
+- The library's file is checked every 2 s, so an error found there must never open a dialog: with
+  the file gone, one more dialog came every 2 s, the window went black under them and could not
+  be closed. It is said in the banner (`Window._unreadable`), which goes when the file is back.
+- Killing `flatpak run` (as `timeout` does) leaves the app running in its sandbox: after a test in
+  the runtime, look for a leftover `gui_check.py` process before deleting its scratch folder.
 - BibDesk's group blocks are reproduced byte for byte by Python's `plistlib` (XML, sorted keys);
   group names escape `%{}<>@` as `%25 %7B %7D %3C %3E %40`.
 - BibDesk's `%u0` adds letters only when needed, `%uN` always adds N starting at `a`/`00`;
